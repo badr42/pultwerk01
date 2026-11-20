@@ -35,6 +35,7 @@ SCREENS = [
     {"id": "moon",       "group": "Weather & sky", "name": "Moon",            "desc": "Phase and illumination"},
     {"id": "retro",      "group": "Retro",         "name": "Retro animations","desc": "A random one from the Retro list"},
     {"id": "orbit",      "group": "Retro",         "name": "Orbit (game)",    "desc": "Dodge the rocks: press B on this screen to play, then A and B steer"},
+    {"id": "needle",     "group": "Retro",         "name": "Needle stop (game)", "desc": "Stop the needle in the zone: press B on this screen to play, then any key stops it"},
     {"id": "system",     "group": "System",        "name": "System",          "desc": "QR code to this page, address, CPU temperature"},
 ]
 
@@ -77,7 +78,7 @@ SOUND_EVENTS = [
     {"id": "plane",  "name": "Aircraft overhead",            "desc": "Tick when a new aircraft enters the inner ring"},
     {"id": "boot",   "name": "Start-up",                     "desc": "A chiptune when the display starts, also in quiet hours"},
     {"id": "alarm",  "name": "CPU temperature alarm",        "desc": "A siren with the overheat screen, also in quiet hours"},
-    {"id": "game",   "name": "Game sounds",                  "desc": "Start, speed-up and game over in Orbit, also in quiet hours"},
+    {"id": "game",   "name": "Game sounds",                  "desc": "Start, hits and game over in the games, also in quiet hours"},
 ]
 
 DEFAULTS = {
@@ -104,6 +105,7 @@ DEFAULTS = {
         {"id": "progress",   "enabled": False, "seconds": 8},
         {"id": "retro",      "enabled": False, "seconds": 20},
         {"id": "orbit",      "enabled": False, "seconds": 20},
+        {"id": "needle",     "enabled": False, "seconds": 20},
         {"id": "system",     "enabled": False, "seconds": 10},
     ],
     "tickers": [

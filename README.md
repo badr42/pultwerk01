@@ -90,13 +90,15 @@ Every change saves at once and shows on the screen within a second. To lock the 
 
 ## Screens
 
-Photos · Clock · Date · Month calendar · World clocks · Day/month/year progress · Countdown · Hijri date (Umm al-Qura, Arabic month) · Arabic date (weekday, date and Hijri date in Arabic) · Next prayer · Occasions (days to Ramadan, Eid al-Fitr, Arafah, Eid al-Adha, Hijri New Year, Founding Day, National Day; counts Ramadan days during the month) · Share prices · Weather · 3-day forecast · UV index · Wind & humidity · Air quality · Sun · Moon · Retro animations (oscilloscope, plasma, starfield, code rain, bouncing logo, synthwave sunset; one at random each time) · Orbit (a game, see below) · System (QR code to the page, address, CPU temperature). Radar is on key B.
+Photos · Clock · Date · Month calendar · World clocks · Day/month/year progress · Countdown · Hijri date (Umm al-Qura, Arabic month) · Arabic date (weekday, date and Hijri date in Arabic) · Next prayer · Occasions (days to Ramadan, Eid al-Fitr, Arafah, Eid al-Adha, Hijri New Year, Founding Day, National Day; counts Ramadan days during the month) · Share prices · Weather · 3-day forecast · UV index · Wind & humidity · Air quality · Sun · Moon · Retro animations (oscilloscope, plasma, starfield, code rain, bouncing logo, synthwave sunset; one at random each time) · Orbit and Needle stop (games, see below) · System (QR code to the page, address, CPU temperature). Radar is on key B.
 
 **Start-up:** every time the app starts (also after an update) it plays a short retro sequence: an old TV switching on, start-up checks with real results (memory, gauge, sound, network, clock), then the logo drops in on a chiptune while the needle sweeps. A key skips it. It does not play while the display is asleep for the night.
 
 **Brightness and sleep:** the screen keeps the brightness set on the page all day; there is no light sensor. At night (03:00 to 09:00 unless changed under Display) it sleeps. **Sleep:** when the display goes to sleep (at night or after a long press on NEXT) it can show dim, slow pixel art first: a sleeping cat, a robot face snoring, the night sky with the real moon phase, a moon in a nightcap, and a breathing standby light, two minutes each, starting with a different one each time. After the time set on the page (10 or 30 minutes, or all night) the screen goes dark. Any key wakes it.
 
 **Orbit:** a game for the two keys. On its screen a demo plays by itself; press B to start. Your ship runs round the ring and rocks fly out from the middle: hold A to move anticlockwise and B to move clockwise. Every rock that gets past is a point, it speeds up every 15 s (the needle shows how fast), and one hit ends it. After a game, B plays again and A moves on. Holding both keys for 3 s quits. While you play, the screens stop rotating and announcements wait. The best score is kept in `orbit.json` next to `settings.json`.
+
+**Needle stop:** a timing game that also moves the real gauge. On its screen a demo plays by itself; press B to start. The needle sweeps across the dial (and the real needle with it) and a green zone lights up: press either key while the needle is in it. Each hit makes the zone smaller and the needle faster; a stop in the bright middle of the zone is PERFECT and counts double. One miss, or 25 s without a press, ends it. The press is judged at the moment the key went down, not on the next frame. After a game, B plays again and A moves on; both keys for 3 s quit. The best score is kept in `needle.json`. The real needle may trail the screen a little at top speed; the screen decides.
 
 **CPU temperature alarm:** the CPU temperature is checked every 5 s. When two readings in a row reach the limit (80 °C unless changed under Display), a flashing red warning screen with a turning hazard ring shows the temperature and a siren sounds every 30 s, also at night and in quiet hours (not when muted). Any key snoozes it for 10 minutes, unless it gets 3 °C hotter. It ends by itself once the CPU is 5 °C under the limit. Test shows it for 10 s.
 
@@ -111,6 +113,7 @@ Hijri dates and occasions use the Umm al-Qura calendar from aladhan.com (an offl
 - **A and B together for 3 s**: a retro animation, also from sleep; again for another one
 - **CPU alarm showing**: any key snoozes it for 10 minutes
 - **On the Orbit screen**: B starts a game; while playing, A and B steer (both for 3 s quits)
+- **On the Needle stop screen**: B starts a game; while playing, either key stops the needle (both for 3 s quits)
 
 ## Wiring (BCM numbers, header pins in brackets)
 
@@ -138,4 +141,4 @@ Stop the service first for the hardware tests: `sudo systemctl stop desk-display
 
 ## Files
 
-`desk_display.py` display, gauge, sound, keys · `settings.py` everything the page can change (saved in `settings.json`) · `web.py` + `web_ui.html` the control page (standard library only) · `wifi_setup.py` + `wifi_ui.html` Wi-Fi setup hotspot · `retro.py` the start-up sequence and retro animations · `orbit.py` the Orbit game · `prepare-image.sh` readies a master card · `config.example.toml` template for the Pi's `config.toml` (hardware and location) · `update.sh`, `desk-update.service`, `desk-update.timer` automatic updates · `fonts/` Inter and Noto Kufi Arabic (both SIL Open Font License).
+`desk_display.py` display, gauge, sound, keys · `settings.py` everything the page can change (saved in `settings.json`) · `web.py` + `web_ui.html` the control page (standard library only) · `wifi_setup.py` + `wifi_ui.html` Wi-Fi setup hotspot · `retro.py` the start-up sequence and retro animations · `orbit.py` and `needle.py` the games · `prepare-image.sh` readies a master card · `config.example.toml` template for the Pi's `config.toml` (hardware and location) · `update.sh`, `desk-update.service`, `desk-update.timer` automatic updates · `fonts/` Inter and Noto Kufi Arabic (both SIL Open Font License).

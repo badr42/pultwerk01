@@ -34,6 +34,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps, features
 
+import needle
 import orbit
 import retro
 from settings import GAUGE_METRICS, RETRO_ANIMATIONS, SCREENS, Settings, _merge as merge_settings
@@ -1166,7 +1167,7 @@ def post_checks(app):
             ("SOUND", sound), ("NETWORK", network), ("CLOCK", clock)]
 
 
-RENDERERS = {"photo": None, "orbit": None, "clock": slide_clock, "date": slide_date, "hijri": slide_hijri, "arabic": slide_arabic,
+RENDERERS = {"photo": None, "orbit": None, "needle": None, "clock": slide_clock, "date": slide_date, "hijri": slide_hijri, "arabic": slide_arabic,
              "occasions": slide_occasions, "price": slide_price, "weather": slide_weather, "forecast": slide_forecast,
              "uv": slide_uv, "wind": slide_wind, "aqi": slide_aqi, "sun": slide_sun, "moon": slide_moon,
              "prayer": slide_prayer, "worldclock": slide_worldclock, "countdown": slide_countdown,
@@ -1179,6 +1180,7 @@ ALARM_EVERY_S = 5                      # how often the CPU temperature is checke
 ALARM_SIREN_S = 30                     # the siren repeats this often while the alarm shows
 ALARM_SNOOZE_S = 600                   # a key hides the alarm this long (unless it gets 3 °C hotter)
 ALARM_CLEAR_C = 5                      # the alarm ends this far under the limit
+GAMES = {"orbit": orbit.Orbit, "needle": needle.Needle}   # screen id -> game; each is its own screen
 SLEEP_PREVIEW_S = 5                    # and this long each in the preview from the page
 
 
@@ -1210,9 +1212,27 @@ class Gauge:
     def park(self):
         self.move(self.cfg.get("park_angle", self.cfg["min_angle"]))
 
-    def show(self, frac):
+    def frac_angle(self, frac):
         a0, a1 = self.cfg["min_angle"], self.cfg["max_angle"]
-        self.move(a0 + (a1 - a0) * max(0.0, min(1.0, frac)))
+        return a0 + (a1 - a0) * max(0.0, min(1.0, frac))
+
+    def show(self, frac):
+        self.move(self.frac_angle(frac))
+
+    def follow(self, frac):
+        """Keep the servo powered and on frac, for a game; never waits (skips while a move is running)."""
+        if not self.lock.acquire(blocking=False):
+            return
+        try:
+            self.angle = max(-90, min(90, self.frac_angle(frac)))
+            self.servo.angle = self.angle
+        finally:
+            self.lock.release()
+
+    def release(self):
+        """After follow(): let the servo go limp again."""
+        with self.lock:
+            self.servo.detach()
 
     def backlight(self, on):
         if self.led:
@@ -1229,6 +1249,8 @@ class NullGauge:
     def move(self, a): self.angle = a
     def park(self): pass
     def show(self, f): self.angle = f
+    def follow(self, f): self.angle = f
+    def release(self): pass
     def backlight(self, on): pass
     def sweep(self): pass
 
@@ -1375,6 +1397,8 @@ class Sound:
         "boot":   [(392, 0.07, 0, "chip"), (523, 0.07, 0, "chip"), (659, 0.07, 0, "chip"), (784, 0.07, 0, "chip"),
                    (1047, 0.08, 0.05, "chip"), (784, 0.07, 0, "chip"), (1047, 0.38, 0, "chip")],
         "game_start": [(523, 0.05, 0, "chip"), (659, 0.05, 0, "chip"), (784, 0.05, 0, "chip"), (1047, 0.12, 0, "chip")],
+        "game_hit":   [(1047, 0.05, 0, "chip")],
+        "game_perfect": [(1319, 0.05, 0.02, "chip"), (1760, 0.09, 0, "chip")],
         "game_level": [(784, 0.05, 0.02, "chip"), (1175, 0.08, 0, "chip")],
         "alarm":      [(880, 0.16, 0, "chip"), (622, 0.16, 0, "chip")] * 3,
         "game_over":  [(659, 0.10, 0, "chip"), (523, 0.10, 0, "chip"), (415, 0.10, 0, "chip"), (330, 0.32, 0, "chip")],
@@ -1477,7 +1501,7 @@ def setup_buttons(cfg, events):
                     st["timer"].cancel()
 
     def a_pressed():
-        events.put("A_down")                                    # raw key state, for the game
+        events.put(f"A_down@{time.monotonic():.4f}")                                    # raw key state, for the game
         if r.is_pressed:
             both_down()
 
@@ -1488,19 +1512,19 @@ def setup_buttons(cfg, events):
         events.put("A_long")
 
     def a_released():
-        events.put("A_up")
+        events.put(f"A_up@{time.monotonic():.4f}")
         if not st["held"] and not st["both"]:
             events.put("A_short")
         st["held"] = False
         released()
 
     def r_pressed():
-        events.put("B_down")
+        events.put(f"B_down@{time.monotonic():.4f}")
         if a.is_pressed:
             both_down()
 
     def r_released():                                           # on release, so holding both does not open the radar
-        events.put("B_up")
+        events.put(f"B_up@{time.monotonic():.4f}")
         if not st["both"]:
             events.put("B")
         released()
@@ -1542,8 +1566,9 @@ class App:
         self.sleep_on, self.sleep_t0, self.sleep_until, self.sleep_first = False, 0.0, 0.0, 0
         self.sleep_anim, self.sleep_key, self.sleep_kt, self.sleep_name = None, None, 0.0, None
         self.retro_on_wake = False
-        self.game = orbit.Orbit(best=self.load_best())         # the Orbit screen; its demo runs until B is pressed
-        self.game_t, self.game_keys, self.game_taps = 0.0, {"A": False, "B": False}, set()
+        self.games = {gid: cls(best=self.load_best(gid)) for gid, cls in GAMES.items()}   # each demos until B
+        self.game_id = "orbit"                                   # the game on screen, or the last one shown
+        self.game_t, self.game_keys, self.game_taps, self.game_presses = 0.0, {"A": False, "B": False}, set(), []
         self.temp_fn = cpu_temp
         self.cpu_c, self.alarm, self.alarm_check, self.alarm_hits = None, None, 0.0, 0
         self.lock = threading.Lock()
@@ -1658,11 +1683,11 @@ class App:
         kind, arg, _ = self.slides[self.idx]
         if kind == "retro":
             return self.retro_frame(("slide", self.idx, self.slide_t))
-        if kind == "orbit":
+        if kind in self.games:
             try:
                 im = self.game.frame()
             except Exception as e:
-                print(f"[orbit] {e!r}", flush=True)
+                print(f"[{kind}] {e!r}", flush=True)
                 return placeholder()
             return retro.crt(im) if self.st["retro"].get("crt", True) else im
         if kind == "photo":
@@ -1713,7 +1738,7 @@ class App:
             return False
         if self.takeover:
             return self.takeover["kind"] in ("retro", "sleep") or (self.takeover.get("flourish") and time.time() - self.takeover["t0"] < 1)
-        return self.slides[self.idx][0] in ("retro", "orbit")
+        return self.slides[self.idx][0] == "retro" or self.slides[self.idx][0] in self.games
 
     def show_for(self, kind, arg, seconds, flourish=False):
         self.takeover = {"kind": kind, "arg": arg, "t0": time.time(), "until": time.time() + seconds, "flourish": flourish}
@@ -1873,29 +1898,37 @@ class App:
             al["snooze_until"], al["ack_temp"] = time.time() + ALARM_SNOOZE_S, al["temp"]
         self.last_crc = None
 
-    # -- the Orbit game
-    def best_path(self):
-        return Path(self.settings.path).with_name("orbit.json")
+    # -- games (orbit.py, needle.py)
+    @property
+    def game(self):
+        """The game on screen (or the one last shown)."""
+        if 0 <= self.idx < len(self.slides) and self.slides[self.idx][0] in self.games:
+            self.game_id = self.slides[self.idx][0]
+        return self.games[self.game_id]
 
-    def load_best(self):
+    def best_path(self, gid):
+        return Path(self.settings.path).with_name(f"{gid}.json")
+
+    def load_best(self, gid):
         try:
-            return int(json.loads(self.best_path().read_text())["best"])
+            return int(json.loads(self.best_path(gid).read_text())["best"])
         except Exception:
             return 0
 
     def save_best(self):
+        path = self.best_path(self.game_id)
         try:
-            tmp = self.best_path().with_suffix(".tmp")
+            tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps({"best": self.game.best}))
-            os.replace(tmp, self.best_path())
+            os.replace(tmp, path)
         except Exception as e:
-            print(f"[orbit] best score not saved: {e!r}", flush=True)
+            print(f"[{self.game_id}] best score not saved: {e!r}", flush=True)
 
     def on_game(self):
-        """The Orbit screen is up, not covered by the radar, an announcement or the start-up."""
+        """A game screen is up, not covered by the radar, an announcement, the alarm or the start-up."""
         return (not self.radar and not self.takeover and not self.boot_seq and not self.boot_until
                 and not self.alarm_shown() and not (self.wifi and self.wifi.active) and 0 <= self.idx < len(self.slides)
-                and self.slides[self.idx][0] == "orbit")
+                and self.slides[self.idx][0] in self.games)
 
     def game_sound(self, name):
         s = self.st["sound"]
@@ -1907,41 +1940,65 @@ class App:
         threading.Thread(target=self.gauge.show, args=(frac,), daemon=True).start()
 
     def start_game(self):
-        self.game.start()
+        g = self.game
+        g.start()
         self.game_t, self.last_input = time.monotonic(), time.time()
         self.game_taps.clear()
+        self.game_presses.clear()
         self.game_sound("game_start")
-        self.game_needle(0)
+        if getattr(g, "uses_gauge", False):
+            self.gauge_t = time.time() + 3600                    # the game drives the needle (tick_game)
+        else:
+            self.game_needle(0)
 
     def stop_game(self):
-        """Back to the demo; the rotation carries on from now."""
-        if self.game.state != "demo":
-            self.game.demo()
-            self.slide_t = time.time()
-            self.gauge_t = 0
+        """Every game back to its demo; the rotation carries on from now."""
+        for g in self.games.values():
+            if g.state != "demo":
+                g.demo()
+                self.slide_t = time.time()
+                self.gauge_t = 0
+                if getattr(g, "uses_gauge", False):
+                    threading.Thread(target=self.gauge.release, daemon=True).start()
 
     def tick_game(self):
+        g = self.game
         t = time.monotonic()
-        dt, self.game_t = (t - self.game_t if self.game_t else 0.0), t
+        prev = self.game_t or t
+        dt, self.game_t = t - prev, t
+        cues = []
+        if hasattr(g, "press"):                                  # timing games: judged at the moment the key went down
+            for key, p in self.game_presses:
+                cues += g.press(key, g.t + (p - prev))
+        self.game_presses.clear()
         k, taps = self.game_keys, self.game_taps
-        cues = self.game.step(dt, left=k["A"] or "A" in taps, right=k["B"] or "B" in taps)
+        cues += g.step(dt, left=k["A"] or "A" in taps, right=k["B"] or "B" in taps)
         taps.clear()                                             # a tap shorter than a frame still moves the ship
+        gauge_game = getattr(g, "uses_gauge", False)
         for c in cues:
             if c == "level":
                 self.game_sound("game_level")
-                self.game_needle(min(1.0, self.game.level / 8))
+                if not gauge_game:
+                    self.game_needle(min(1.0, g.level / 8))
+            elif c in ("hit", "perfect"):
+                self.game_sound("game_perfect" if c == "perfect" else "game_hit")
             elif c == "over":
                 self.game_sound("game_over")
-                self.game_needle(0)
-                if self.game.new_best:
+                if gauge_game:
+                    threading.Thread(target=self.gauge.release, daemon=True).start()
+                else:
+                    self.game_needle(0)
+                if g.new_best:
                     self.save_best()
-        if self.game.state == "play":
+        if g.state == "play":
             self.last_input = time.time()
-        elif self.game.state == "over" and self.game.over_t > 12:
+            if gauge_game:
+                self.gauge.follow(g.needle())                    # the real needle sweeps with the one on screen
+        elif g.state == "over" and g.over_t > 12:
             self.stop_game()
 
     def game_event(self, ev):
-        """Keys while the Orbit screen is up. True/False: handled; None: carry on as usual."""
+        """Keys while a game screen is up. True/False: handled; None: carry on as usual."""
         st = self.game.state
         if ev in ("prev", "boot", "sleep_preview", "sleep") or ev.startswith(("show:", "retro:")):
             self.stop_game()                                     # the web page takes over
@@ -1965,11 +2022,13 @@ class App:
 
     def handle(self, ev, now):
         ev = str(ev)
-        if ev in ("A_down", "A_up", "B_down", "B_up"):          # raw key state: only the game uses it
-            down = ev.endswith("_down")
-            self.game_keys[ev[0]] = down
-            if down and self.game.state == "play":
-                self.game_taps.add(ev[0])
+        if ev.startswith(("A_down", "A_up", "B_down", "B_up")):   # raw key state (@ when it moved): games only
+            name, _, at = ev.partition("@")
+            down = name.endswith("_down")
+            self.game_keys[name[0]] = down
+            if down and self.on_game() and self.game.state == "play":
+                self.game_taps.add(name[0])
+                self.game_presses.append((name[0], float(at) if at else time.monotonic()))
             return False
         if self.alarm_shown() and ev in ("A_short", "B", "A_long", "AB_long"):
             self.beep("key", now)
@@ -2165,10 +2224,10 @@ class App:
             self.ip, self.ip_t = local_ip(), time.time()
         if kind == "retro":
             label = f"retro · {self.anim_id}" if self.anim_id else "retro"
-        if kind == "orbit":
+        if kind in self.games:
             g = self.game
-            label = {"demo": f"orbit · best {g.best}" if g.best else "orbit", "play": f"orbit · playing, {g.score}",
-                     "over": f"orbit · game over, {g.score}"}[g.state]
+            label = {"demo": f"{kind} · best {g.best}" if g.best else kind, "play": f"{kind} · playing, {g.score}",
+                     "over": f"{kind} · game over, {g.score}"}[g.state]
         if self.takeover and not self.radar:
             kind = label = self.takeover["kind"]
             if kind == "retro":
@@ -2191,7 +2250,7 @@ class App:
                 "photos": len(self.photos.files()), "quotes_ok": sorted(self.data.quotes),
                 "weather_ok": self.data.weather is not None,
                 "cpu_temp": None if self.cpu_c is None else round(self.cpu_c, 1),
-                "orbit": {"state": self.game.state, "score": self.game.score, "best": self.game.best}, "time": datetime.now(self.tz).strftime("%H:%M:%S")}
+                "games": {gid: {"state": g.state, "score": g.score, "best": g.best} for gid, g in self.games.items()}, "time": datetime.now(self.tz).strftime("%H:%M:%S")}
 
     def run(self):
         if not self.offline:
@@ -2266,7 +2325,11 @@ class App:
                     changed = True
                 game = self.on_game()
                 if game:
-                    self.tick_game()
+                    try:
+                        self.tick_game()
+                    except Exception as e:                       # a game error must not stop the display
+                        print(f"[{self.game_id}] {e!r}", flush=True)
+                        self.stop_game()
                 if (not self.radar and not self.boot_until and not self.boot_seq and not self.takeover
                         and not (game and self.game.state != "demo")
                         and time.time() - self.slide_t > self.slides[self.idx][2]):
@@ -2364,6 +2427,16 @@ def preview(cfg, settings, out):
             for i in range(130):
                 g.step(1 / 15, right=(i // 12) % 3 == 0, left=(i // 12) % 3 == 2)
             shots.append(save("orbit-play", retro.crt(g.frame())))
+        elif k == "needle":
+            g = needle.Needle(best=12, seed=2)
+            for i in range(30):
+                g.step(1 / 15)
+            shots.append(save("needle-demo", retro.crt(g.frame())))
+            g.start()
+            for i in range(20):
+                g.step(1 / 15)
+            g.score = 7
+            shots.append(save("needle-play", retro.crt(g.frame())))
         elif k == "price":
             for i, t in enumerate(app.st["tickers"]):
                 shots.append(save(f"price-{t['label'].lower()}", slide_price(app, now, i)))
