@@ -104,6 +104,10 @@ input[type=text]{width:100%}
 .radio.on{border-color:var(--accent)}
 .radio.on::after{content:"";width:10px;height:10px;border-radius:50%;background:var(--accent)}
 .pick{cursor:pointer}
+.st-live{color:#2e9e62}.st-wait{color:var(--accent)}
+.rs{display:grid;grid-template-columns:1fr auto;gap:8px;padding:12px 14px;border-top:1px solid var(--line)}
+.rs input{width:100%}
+.rn .name,.rn .desc{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tk{display:grid;grid-template-columns:1.2fr 1fr auto auto;gap:8px;align-items:center}
 .tk input{text-transform:uppercase}
 .state{font-size:11px;letter-spacing:.08em;color:var(--faint)}
@@ -146,7 +150,7 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:30px 0 calc(4
 
 <nav><div class="wrap" id="tabs">
   <a href="#screens">Screens</a><a href="#display">Display</a><a href="#gauge">Gauge</a><a href="#radar">Radar</a><a href="#retro">Retro</a><a href="#sound">Sound</a>
-  <a href="#tickers">Tickers</a><a href="#photos">Photos</a><a href="#more">More</a>
+  <a href="#radio">Radio</a><a href="#tickers">Tickers</a><a href="#photos">Photos</a><a href="#more">More</a>
 </div></nav>
 
 <main class="wrap">
@@ -235,6 +239,32 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:30px 0 calc(4
       <div class="row"><div class="grow"><div class="name">Share price alert at</div><div class="desc">Day change in either direction, once a day per ticker</div></div>
         <input type="number" id="priceThr" min="0.1" max="50" step="0.1" style="width:84px;text-align:right"><span class="val">%</span></div>
     </div>
+  </section>
+
+  <section id="radio">
+    <h2>Radio</h2>
+    <p class="hint">Plays through the speaker until you stop it, also at night and in quiet hours. Event sounds play over it. On the Radio screen (switch it on under Screens) B plays or stops and holding B goes to the next favourite.</p>
+    <div class="card">
+      <div class="row rn"><div class="grow"><div class="name" id="radioName">Off</div><div class="desc" id="radioLine"></div></div>
+        <button class="mini" id="radioPrev" aria-label="Previous station">‹</button>
+        <button class="btn primary" style="padding:7px 14px;min-width:66px" id="radioToggle">Play</button>
+        <button class="mini" id="radioNext" aria-label="Next station">›</button></div>
+      <div class="slider"><div class="top"><span>Radio volume</span><span class="val" id="radioVolVal"></span></div><input type="range" id="radioVol" min="1" max="100"></div>
+    </div>
+    <p class="hint" style="margin-top:14px">Favourites, up to 8. Tap one to play it.</p>
+    <div class="card" id="radioList"></div>
+    <p class="hint" style="margin-top:14px">Find a station (radio-browser.info): a name, a city or a style such as quran, jazz or news.</p>
+    <div class="card">
+      <div class="rs"><input type="text" id="radioQ" placeholder="Search stations" enterkeyhint="search" autocomplete="off" aria-label="Search stations">
+        <button class="btn" id="radioSearch">Search</button></div>
+    </div>
+    <div class="card" style="margin-top:8px;display:none" id="radioResults"></div>
+    <p class="hint" style="margin-top:14px">Or add a stream address yourself (MP3, AAC, HLS, .pls or .m3u):</p>
+    <div class="card">
+      <div class="split"><label>Name<input type="text" id="radioAddName" maxlength="60" placeholder="My station"></label>
+        <label>Address<input type="text" id="radioAddUrl" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="https://…"></label></div>
+    </div>
+    <div class="btns"><button class="btn" id="radioAdd">Add to favourites</button></div>
   </section>
 
   <section id="tickers">
@@ -505,6 +535,80 @@ function wireSound() {
   $("#priceThr").onchange = e => save({sound: {price_threshold_pct: +e.target.value || 2}});
 }
 
+/* ---------- radio ---------- */
+const RSTATE = {playing: "Live", connecting: "Connecting…", reconnecting: "Reconnecting…"};
+function renderRadioNow() {
+  const r = ST.radio || {}, list = S.radio.stations, cur = list[S.radio.current];
+  $("#radioName").textContent = r.on ? r.name : cur ? cur.name : "No stations yet";
+  const line = $("#radioLine");
+  line.textContent = !r.available && r.available !== undefined ? "Needs ffmpeg: run install.sh again on the Pi"
+    : r.on ? [RSTATE[r.state] || r.state, r.title].filter(Boolean).join(" · ") : "Off";
+  line.className = "desc" + (r.on && r.state === "playing" ? " st-live" : r.on ? " st-wait" : "");
+  $("#radioToggle").textContent = r.on ? "Stop" : "Play";
+  $("#radioToggle").disabled = !r.on && !list.length;
+  $("#radioPrev").disabled = $("#radioNext").disabled = list.length < 2;
+  document.querySelectorAll("#radioList .radio").forEach((el, i) =>
+    el.classList.toggle("on", !!r.on && list[i] && list[i].url === r.url));
+}
+function saveStations(list) { save({radio: {stations: list}}, 0); renderRadio(); }
+function addStation(name, url) {
+  const list = S.radio.stations.slice();
+  if (list.some(x => x.url === url)) return toast("Already a favourite", true);
+  if (list.length >= 8) return toast("Eight stations at most", true);
+  list.push({name: name || url, url}); saveStations(list); toast("Added");
+}
+function renderRadio() {
+  $("#radioVol").value = S.radio.volume; $("#radioVolVal").textContent = S.radio.volume + " %";
+  const list = S.radio.stations, box = $("#radioList"); box.replaceChildren();
+  if (!list.length) box.append(h("div", {class: "empty"}, "No favourites yet: search below or add an address."));
+  list.forEach((st, i) => {
+    const mv = d => { const l = list.slice(); [l[i], l[i + d]] = [l[i + d], l[i]];
+      const cur = S.radio.current === i ? i + d : S.radio.current === i + d ? i : S.radio.current;
+      save({radio: {stations: l, current: cur}}, 0); renderRadio(); };
+    box.append(h("div", {class: "row rn"},
+      h("div", {class: "radio pick", onclick: () => act("radio_play", i)}),
+      h("div", {class: "grow pick", onclick: () => act("radio_play", i)}, h("div", {class: "name"}, st.name), h("div", {class: "desc"}, st.url)),
+      h("div", {class: "order"},
+        h("button", {class: "mini", disabled: i === 0, "aria-label": "Up", onclick: () => mv(-1)}, "▲"),
+        h("button", {class: "mini", disabled: i === list.length - 1, "aria-label": "Down", onclick: () => mv(1)}, "▼")),
+      h("button", {class: "mini", "aria-label": "Remove", onclick: () => {
+        const l = list.slice(); l.splice(i, 1);
+        save({radio: {stations: l, current: Math.min(S.radio.current > i ? S.radio.current - 1 : S.radio.current, Math.max(0, l.length - 1))}}, 0);
+        renderRadio(); }}, "×")));
+  });
+  renderRadioNow();
+}
+async function radioSearch() {
+  const q = $("#radioQ").value.trim(), box = $("#radioResults");
+  if (!q) return;
+  box.style.display = ""; box.replaceChildren(h("div", {class: "empty"}, "Searching…"));
+  try {
+    const res = await api("/api/radio/search?q=" + encodeURIComponent(q));
+    box.replaceChildren();
+    if (!res.length) box.append(h("div", {class: "empty"}, "Nothing found."));
+    for (const st of res) {
+      const info = [st.country, st.codec && (st.codec + (st.bitrate ? " " + st.bitrate + " kbps" : "")), st.tags].filter(Boolean).join(" · ");
+      box.append(h("div", {class: "row rn"},
+        h("div", {class: "grow"}, h("div", {class: "name"}, st.name), h("div", {class: "desc"}, info)),
+        h("button", {class: "btn", style: "padding:7px 12px", onclick: () => { act("radio_try", {url: st.url, name: st.name}); toast("Playing " + st.name); }}, "Try"),
+        h("button", {class: "btn", style: "padding:7px 12px", onclick: () => addStation(st.name, st.url)}, "Add")));
+    }
+  } catch (e) { box.replaceChildren(h("div", {class: "empty"}, "Search failed: " + e.message)); }
+}
+function wireRadio() {
+  $("#radioToggle").onclick = () => act((ST.radio || {}).on ? "radio_stop" : "radio_play");
+  $("#radioPrev").onclick = () => act("radio_next", -1);
+  $("#radioNext").onclick = () => act("radio_next", 1);
+  $("#radioVol").oninput = e => { $("#radioVolVal").textContent = e.target.value + " %"; save({radio: {volume: +e.target.value}}, 250); };
+  $("#radioSearch").onclick = radioSearch;
+  $("#radioQ").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); radioSearch(); } };
+  $("#radioAdd").onclick = () => {
+    const url = $("#radioAddUrl").value.trim(), name = $("#radioAddName").value.trim();
+    if (!/^https?:\/\//i.test(url)) return toast("The address starts with http:// or https://", true);
+    addStation(name, url); $("#radioAddUrl").value = $("#radioAddName").value = "";
+  };
+}
+
 /* ---------- tickers ---------- */
 let draft = [];
 function renderTickers() {
@@ -621,6 +725,7 @@ async function poll() {
     document.querySelectorAll("#screenList .row").forEach(r => r.classList.toggle("current", r.dataset.id === ST.slide_id));
     const gl = $("#gaugeLive"); if (gl) { const m = CAT.gauge_metrics.find(m => m.id === S.gauge.metric);
       gl.textContent = ST.gauge_value != null ? `${ST.gauge_value}${m && m.unit ? " " + m.unit : ""}` : ""; }
+    renderRadioNow();
     document.querySelectorAll("#tickerList .sstate").forEach((el, i) => {
       const t = draft[i]; if (!t || !t.symbol) return;
       const live = (ST.quotes_ok || []).includes(t.symbol.toUpperCase());
@@ -636,13 +741,13 @@ async function poll() {
 }
 
 /* ---------- start ---------- */
-function renderAll() { renderScreens(); renderDisplay(); renderGauge(); renderRadar(); renderRetro(); renderSound(); draft = S.tickers.map(t => ({...t})); renderTickers(); renderMore(); }
+function renderAll() { renderScreens(); renderDisplay(); renderGauge(); renderRadar(); renderRetro(); renderSound(); renderRadio(); draft = S.tickers.map(t => ({...t})); renderTickers(); renderMore(); }
 async function start() {
   try {
     const st = await api("/api/state");
     S = st.settings; CAT = st.catalogue; ST = st.status; LOC = st.location || {}; RADAR_NM = st.radar_default_nm || 20;
   } catch (e) { $("#now").textContent = "Display not reachable: " + e.message; return; }
-  renderAll(); wireDisplay(); wireRadar(); wireRetro(); wireSound();
+  renderAll(); wireDisplay(); wireRadar(); wireRetro(); wireSound(); wireRadio();
   document.querySelectorAll("[data-act]").forEach(b => b.onclick = () => act(b.dataset.act));
   $("#dialLight").onchange = e => save({gauge: {backlight: e.target.checked}});
   $("#sweep").onclick = () => act("gauge_test");

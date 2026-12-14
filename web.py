@@ -7,7 +7,9 @@ Standard library only (no Flask): a threaded HTTP server with a small JSON API a
     GET  /api/status             live status only (polled every 2 s)
     GET  /api/screen.png         what the round screen shows right now
     POST /api/settings           partial settings JSON, merged and saved
-    POST /api/action             {"name": "next"|"prev"|"radar"|"toggle_sleep"|"show"|"sound_test"|"gauge_test"|"refresh"|"show_photo"|"retro"|"boot"|"alarm_test", "arg": ...}
+    POST /api/action             {"name": "next"|"prev"|"radar"|"toggle_sleep"|"show"|"sound_test"|"gauge_test"|"refresh"|"show_photo"|"retro"|"boot"|"alarm_test"
+                                  |"radio_play"|"radio_stop"|"radio_next"|"radio_try", "arg": ...}
+    GET  /api/radio/search?q=    stations from radio-browser.info
     GET  /api/photos             list of photos
     GET  /api/photos/thumb?name= 240 px JPEG thumbnail (cached in .thumbs/)
     POST /api/photos?name=       raw image bytes in the body (the page resizes to 1440 px before sending)
@@ -35,6 +37,7 @@ from urllib.parse import parse_qs, urlparse
 
 from PIL import Image, ImageOps
 
+import radio
 from wifi_setup import HOTSPOT_IP
 
 HERE = Path(__file__).resolve().parent
@@ -169,6 +172,11 @@ class Handler(BaseHTTPRequestHandler):
                                         "radar_default_nm": self.app.cfg["radar"]["radius_nm"]})
             if u.path == "/api/status":
                 return self._send(200, self.app.status())
+            if u.path == "/api/radio/search":
+                try:
+                    return self._send(200, radio.search(q.get("q", [""])[0]))
+                except RuntimeError as e:
+                    return self._send(502, {"error": str(e)})
             if u.path == "/api/screen.png":
                 return self._send(200, self.app.preview_png(), "image/png")
             if u.path == "/api/photos":

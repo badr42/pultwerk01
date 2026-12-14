@@ -36,6 +36,7 @@ SCREENS = [
     {"id": "retro",      "group": "Retro",         "name": "Retro animations","desc": "A random one from the Retro list"},
     {"id": "orbit",      "group": "Retro",         "name": "Orbit (game)",    "desc": "Dodge the rocks: press B on this screen to play, then A and B steer"},
     {"id": "needle",     "group": "Retro",         "name": "Needle stop (game)", "desc": "Stop the needle in the zone: press B on this screen to play, then any key stops it"},
+    {"id": "radio",      "group": "Radio",         "name": "Radio",           "desc": "Station and song: B plays or stops, hold B for the next favourite"},
     {"id": "system",     "group": "System",        "name": "System",          "desc": "QR code to this page, address, CPU temperature"},
 ]
 
@@ -106,6 +107,7 @@ DEFAULTS = {
         {"id": "retro",      "enabled": False, "seconds": 20},
         {"id": "orbit",      "enabled": False, "seconds": 20},
         {"id": "needle",     "enabled": False, "seconds": 20},
+        {"id": "radio",      "enabled": False, "seconds": 15},
         {"id": "system",     "enabled": False, "seconds": 10},
     ],
     "tickers": [
@@ -147,6 +149,11 @@ DEFAULTS = {
     "retro": {
         "animations": [a["id"] for a in RETRO_ANIMATIONS],   # the ones the screen may pick
         "crt": True,               # scanlines and a dark rim over them
+    },
+    "radio": {
+        "stations": [],            # favourites, in order: {"name", "url"}, up to 8
+        "current": 0,              # the one B plays
+        "volume": 40,              # 1-100, the radio's own level; mute and quiet hours are for event sounds only
     },
     "radar": {
         "home": True,              # centre on [location] in config.toml
@@ -278,6 +285,13 @@ class Settings:
             known = [a["id"] for a in RETRO_ANIMATIONS]
             picked = [a for a in known if a in (rt.get("animations") or [])]
             d["retro"] = {"animations": picked or known, "crt": bool(rt.get("crt", True))}
+            ro = d.get("radio") or {}
+            stations = [{"name": " ".join(str(x.get("name") or x.get("url")).split())[:60],
+                         "url": str(x.get("url")).strip()[:500]}
+                        for x in ro.get("stations") or [] if isinstance(x, dict)
+                        and str(x.get("url") or "").strip().startswith(("http://", "https://"))][:8]
+            d["radio"] = {"stations": stations, "volume": _num(ro.get("volume"), 40, 1, 100, int),
+                          "current": _num(ro.get("current"), 0, 0, max(0, len(stations) - 1), int)}
             r = d.get("radar") or {}
             lat, lon = _num(r.get("lat"), None, -90, 90), _num(r.get("lon"), None, -180, 180)
             d["radar"] = {"home": bool(r.get("home", True)) or lat is None or lon is None, "lat": lat, "lon": lon,

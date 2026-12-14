@@ -61,5 +61,5 @@ backlight_pin = 27                 # dial light: white LED, GPIO27 -> 68 ohm -> 
 [sound]
 enabled = true
 device = "plughw:CARD=MAX98357A,DEV=0"   # the I2S amp; check the name with: aplay -l
-sample_rate = 22050
+sample_rate = 44100                # 44100 for the radio; 22050 is enough for the tones alone
 keep_open = true                   # one aplay stays open and plays silence between sounds, so the amp never pops

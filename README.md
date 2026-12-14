@@ -82,6 +82,7 @@ Then open the control page on your phone (same Wi-Fi): the address is printed by
 | Radar | Centre it on home or any spot (latitude, longitude), and set the range from 5 to 100 nm |
 | Retro | Which animations the Retro screen may pick (each with a Play button), CRT look on or off |
 | Sound | Mute, volume, quiet hours, which events make a sound (each with a Play button), share-price alert threshold |
+| Radio | Play / stop, previous and next station, the radio's own volume; up to 8 favourite stations (tap to play, reorder, remove); search the radio-browser.info directory (Try plays one without adding it); add any stream address |
 | Tickers | Up to 8 symbols with labels, in order; one slide each. Tadawul codes end in `.SR` (2222.SR Aramco, 1120.SR Al Rajhi, 7010.SR STC); also BTC-USD, GC=F (gold), EURSAR=X |
 | Photos | Upload from the phone (resized to 1440 px on the phone first), delete, tap one to show it now |
 | More | Three world clocks, the countdown, location (set in config.toml), refresh data now |
@@ -90,7 +91,7 @@ Every change saves at once and shows on the screen within a second. To lock the 
 
 ## Screens
 
-Photos · Clock · Date · Month calendar · World clocks · Day/month/year progress · Countdown · Hijri date (Umm al-Qura, Arabic month) · Arabic date (weekday, date and Hijri date in Arabic) · Next prayer · Occasions (days to Ramadan, Eid al-Fitr, Arafah, Eid al-Adha, Hijri New Year, Founding Day, National Day; counts Ramadan days during the month) · Share prices · Weather · 3-day forecast · UV index · Wind & humidity · Air quality · Sun · Moon · Retro animations (oscilloscope, plasma, starfield, code rain, bouncing logo, synthwave sunset; one at random each time) · Orbit and Needle stop (games, see below) · System (QR code to the page, address, CPU temperature). Radar is on key B.
+Photos · Clock · Date · Month calendar · World clocks · Day/month/year progress · Countdown · Hijri date (Umm al-Qura, Arabic month) · Arabic date (weekday, date and Hijri date in Arabic) · Next prayer · Occasions (days to Ramadan, Eid al-Fitr, Arafah, Eid al-Adha, Hijri New Year, Founding Day, National Day; counts Ramadan days during the month) · Share prices · Weather · 3-day forecast · UV index · Wind & humidity · Air quality · Sun · Moon · Retro animations (oscilloscope, plasma, starfield, code rain, bouncing logo, synthwave sunset; one at random each time) · Orbit and Needle stop (games, see below) · Radio (see below) · System (QR code to the page, address, CPU temperature). Radar is on key B.
 
 **Start-up:** every time the app starts (also after an update) it plays a short retro sequence: an old TV switching on, start-up checks with real results (memory, gauge, sound, network, clock), then the logo drops in on a chiptune while the needle sweeps. A key skips it. It does not play while the display is asleep for the night.
 
@@ -99,6 +100,8 @@ Photos · Clock · Date · Month calendar · World clocks · Day/month/year prog
 **Orbit:** a game for the two keys. On its screen a demo plays by itself; press B to start. Your ship runs round the ring and rocks fly out from the middle: hold A to move anticlockwise and B to move clockwise. Every rock that gets past is a point, it speeds up every 15 s (the needle shows how fast), and one hit ends it. After a game, B plays again and A moves on. Holding both keys for 3 s quits. While you play, the screens stop rotating and announcements wait. The best score is kept in `orbit.json` next to `settings.json`.
 
 **Needle stop:** a timing game that also moves the real gauge. On its screen a demo plays by itself; press B to start. The needle sweeps across the dial (and the real needle with it) and a green zone lights up: press either key while the needle is in it. Each hit makes the zone smaller and the needle faster; a stop in the bright middle of the zone is PERFECT and counts double. One miss, or 25 s without a press, ends it. The press is judged at the moment the key went down, not on the next frame. After a game, B plays again and A moves on; both keys for 3 s quit. The best score is kept in `needle.json`. The real needle may trail the screen a little at top speed; the screen decides.
+
+**Radio:** internet radio through the speaker. Add favourites on the control page (search by name, city or style, or paste a stream address: MP3, AAC, HLS, `.pls` or `.m3u`). It plays until you stop it, also at night, while the display sleeps and in quiet hours; mute and quiet hours are for event sounds only, and the radio has its own volume. Event sounds (hour, prayer, games, the CPU alarm) play over it while the radio dips. On the Radio screen B plays or stops and holding B goes to the next favourite; the needle swings across the dial to that station's place, like a tuner. The screen shows the station, the song when the station sends it, and a moving level band; when the stream drops it says RECONNECTING and keeps trying (2 s, then longer, up to every 30 s). After a restart (an update) within 10 minutes it plays on. It needs `ffmpeg`: run `bash install.sh` once after updating to this version. For music set `sample_rate = 44100` under `[sound]` in `config.toml` (new installs have it).
 
 **CPU temperature alarm:** the CPU temperature is checked every 5 s. When two readings in a row reach the limit (80 °C unless changed under Display), a flashing red warning screen with a turning hazard ring shows the temperature and a siren sounds every 30 s, also at night and in quiet hours (not when muted). Any key snoozes it for 10 minutes, unless it gets 3 °C hotter. It ends by itself once the CPU is 5 °C under the limit. Test shows it for 10 s.
 
@@ -109,10 +112,11 @@ Hijri dates and occasions use the Umm al-Qura calendar from aladhan.com (an offl
 ## Keys
 
 - **A (NEXT)**: next screen · hold 1.5 s = sleep/wake · in radar = leave radar · skips the start-up · closes an announcement
-- **B (RADAR)**: radar on/off (on release)
+- **B (RADAR)**: radar on/off (on release, or after holding it 1.5 s)
 - **A and B together for 3 s**: a retro animation, also from sleep; again for another one
 - **CPU alarm showing**: any key snoozes it for 10 minutes
 - **On the Orbit screen**: B starts a game; while playing, A and B steer (both for 3 s quits)
+- **On the Radio screen**: B plays or stops the radio; hold B for the next favourite
 - **On the Needle stop screen**: B starts a game; while playing, either key stops the needle (both for 3 s quits)
 
 ## Wiring (BCM numbers, header pins in brackets)
@@ -141,4 +145,4 @@ Stop the service first for the hardware tests: `sudo systemctl stop desk-display
 
 ## Files
 
-`desk_display.py` display, gauge, sound, keys · `settings.py` everything the page can change (saved in `settings.json`) · `web.py` + `web_ui.html` the control page (standard library only) · `wifi_setup.py` + `wifi_ui.html` Wi-Fi setup hotspot · `retro.py` the start-up sequence and retro animations · `orbit.py` and `needle.py` the games · `prepare-image.sh` readies a master card · `config.example.toml` template for the Pi's `config.toml` (hardware and location) · `update.sh`, `desk-update.service`, `desk-update.timer` automatic updates · `fonts/` Inter and Noto Kufi Arabic (both SIL Open Font License).
+`desk_display.py` display, gauge, sound, keys · `settings.py` everything the page can change (saved in `settings.json`) · `web.py` + `web_ui.html` the control page (standard library only) · `wifi_setup.py` + `wifi_ui.html` Wi-Fi setup hotspot · `retro.py` the start-up sequence and retro animations · `radio.py` internet radio (ffmpeg decodes, `Sound` mixes it under the tones) · `orbit.py` and `needle.py` the games · `prepare-image.sh` readies a master card · `config.example.toml` template for the Pi's `config.toml` (hardware and location) · `update.sh`, `desk-update.service`, `desk-update.timer` automatic updates · `fonts/` Inter and Noto Kufi Arabic (both SIL Open Font License).
