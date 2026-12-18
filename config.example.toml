@@ -4,7 +4,7 @@
 # Everything you change day to day (screens, order, brightness, gauge, sound, tickers)
 # lives in settings.json and is edited from the web page:  http://<pi>:8080
 
-[location]
+[location]                         # the control page (More -> Location) can set another place; this is the fallback
 name = "Riyadh"
 lat = 24.7136          # put your own coordinates here (radar, weather, prayer, sun, moon)
 lon = 46.6753

@@ -8,8 +8,10 @@ Standard library only (no Flask): a threaded HTTP server with a small JSON API a
     GET  /api/screen.png         what the round screen shows right now
     POST /api/settings           partial settings JSON, merged and saved
     POST /api/action             {"name": "next"|"prev"|"radar"|"toggle_sleep"|"show"|"sound_test"|"gauge_test"|"refresh"|"show_photo"|"retro"|"boot"|"alarm_test"
-                                  |"radio_play"|"radio_stop"|"radio_next"|"radio_try"|"wifi_setup"|"wifi_country", "arg": ...}
+                                  |"radio_play"|"radio_stop"|"radio_next"|"radio_try"|"wifi_setup", "arg": ...}
     GET  /api/radio/search?q=    stations from radio-browser.info
+    GET  /api/places/cities?country=SA          a country's main cities (one per time zone)
+    GET  /api/places/search?q=Jeddah&country=SA  any town, from the Open-Meteo geocoder
     GET  /api/photos             list of photos
     GET  /api/photos/thumb?name= 240 px JPEG thumbnail (cached in .thumbs/)
     POST /api/photos?name=       raw image bytes in the body (the page resizes to 1440 px before sending)
@@ -37,8 +39,9 @@ from urllib.parse import parse_qs, urlparse
 
 from PIL import Image, ImageOps
 
+import places
 import radio
-from wifi_setup import COUNTRIES, HOTSPOT_IP
+from wifi_setup import HOTSPOT_IP
 
 HERE = Path(__file__).resolve().parent
 CAPTIVE_PORT = 80                               # phones check this port to find a sign-in page
@@ -170,9 +173,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, {"settings": self.app.settings.get(), "catalogue": self.app.settings.catalogue(),
                                         "status": self.app.status(), "location": self.app.cfg.get("location", {}),
                                         "radar_default_nm": self.app.cfg["radar"]["radius_nm"],
-                                        "wifi": {"country": self.app.wifi_country(), "countries": COUNTRIES}})
+                                        "home": self.app.home[0], "countries": places.countries()})
             if u.path == "/api/status":
                 return self._send(200, self.app.status())
+            if u.path == "/api/places/cities":
+                return self._send(200, places.cities(q.get("country", [""])[0]))
+            if u.path == "/api/places/search":
+                try:
+                    return self._send(200, places.search(q.get("q", [""])[0], q.get("country", [""])[0] or None))
+                except RuntimeError as e:
+                    return self._send(502, {"error": str(e)})
             if u.path == "/api/radio/search":
                 try:
                     return self._send(200, radio.search(q.get("q", [""])[0]))

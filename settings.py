@@ -155,8 +155,15 @@ DEFAULTS = {
         "current": 0,              # the one B plays
         "volume": 40,              # 1-100, the radio's own level; mute and quiet hours are for event sounds only
     },
+    "location": {                  # where the display is; country "" = [location] in config.toml
+        "country": "",             # ISO code, e.g. "SA"; also sets the prayer method and the Wi-Fi country
+        "name": "",
+        "lat": None,
+        "lon": None,
+        "timezone": "",
+    },
     "radar": {
-        "home": True,              # centre on [location] in config.toml
+        "home": True,              # centre on the location
         "lat": None,               # otherwise here
         "lon": None,
         "radius_nm": None,         # None = [radar] radius_nm in config.toml
@@ -292,6 +299,15 @@ class Settings:
                         and str(x.get("url") or "").strip().startswith(("http://", "https://"))][:8]
             d["radio"] = {"stations": stations, "volume": _num(ro.get("volume"), 40, 1, 100, int),
                           "current": _num(ro.get("current"), 0, 0, max(0, len(stations) - 1), int)}
+            lo = d.get("location") or {}
+            country = str(lo.get("country") or "").strip().upper()
+            lat, lon = _num(lo.get("lat"), None, -90, 90), _num(lo.get("lon"), None, -180, 180)
+            tz = str(lo.get("timezone") or "")
+            if re.match(r"^[A-Z]{2}$", country) and lat is not None and lon is not None and _tz(tz) == tz:
+                d["location"] = {"country": country, "name": " ".join(str(lo.get("name") or "").split())[:40],
+                                 "lat": round(lat, 4), "lon": round(lon, 4), "timezone": tz}
+            else:
+                d["location"] = copy.deepcopy(DEFAULTS["location"])
             r = d.get("radar") or {}
             lat, lon = _num(r.get("lat"), None, -90, 90), _num(r.get("lon"), None, -180, 180)
             d["radar"] = {"home": bool(r.get("home", True)) or lat is None or lon is None, "lat": lat, "lon": lon,

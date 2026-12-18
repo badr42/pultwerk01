@@ -36,6 +36,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps, 
 
 import needle
 import orbit
+import places
 import radio
 import retro
 from settings import GAUGE_METRICS, RETRO_ANIMATIONS, SCREENS, Settings, _merge as merge_settings
@@ -375,12 +376,23 @@ class Data:
         self.hijri = {}                                  # iso date -> dict
         self.occ, self.occ_cache = {}, (None, [])        # (hm, hd, hy) -> Gregorian date from Umm al-Qura; per-day list
         self.kick = set()                                # jobs to run now (e.g. tickers changed on the web page)
+        self.gen = 0                                     # bumps when the location changes: older answers are dropped
         self.planes, self.trails = {}, {}
         self.planes_ok = False
         self.new_plane = threading.Event()               # set when an aircraft enters the inner ring
         self.radar_on = threading.Event()
         self.stop = threading.Event()
         self.area = radar_area(cfg, settings.get())     # (lat, lon, radius_nm) the radar covers
+
+    def moved(self, tz):
+        """The display is somewhere else now: forget what was fetched for the old place and fetch it again."""
+        with self.lock:
+            self.gen += 1
+            self.tz = tz
+            self.weather = self.aqi = None
+            self.prayer.clear()
+            self.hijri.clear()
+            self.kick.update({"weather", "aqi", "prayer"})
 
     def set_area(self, area):
         """Move or resize the radar: aircraft and trails from the old area are dropped, the new one is fetched now."""
@@ -442,6 +454,7 @@ class Data:
             for job in list(next_run):
                 if now < next_run[job]:
                     continue
+                gen = self.gen
                 try:
                     if job == "quotes":
                         for t in self.settings.get()["tickers"]:
@@ -456,12 +469,14 @@ class Data:
                     elif job == "weather":
                         w = fetch_weather(loc["lat"], loc["lon"])
                         with self.lock:
-                            self.weather = w
+                            if gen == self.gen:
+                                self.weather = w
                         next_run[job] = now + 900
                     elif job == "aqi":
                         a = fetch_aqi(loc["lat"], loc["lon"])
                         with self.lock:
-                            self.aqi = a
+                            if gen == self.gen:
+                                self.aqi = a
                         next_run[job] = now + 1800
                     elif job == "prayer":
                         today = datetime.now(self.tz).date()
@@ -469,6 +484,8 @@ class Data:
                             if d.isoformat() not in self.prayer:
                                 p, h = fetch_prayer(d, cfg, self.tz)
                                 with self.lock:
+                                    if gen != self.gen:
+                                        break
                                     self.prayer[d.isoformat()] = p
                                     if h:
                                         self.hijri[d.isoformat()] = h
@@ -1668,9 +1685,12 @@ def setup_buttons(cfg, events):
 class App:
     def __init__(self, cfg, settings, screen, events, gauge=None, sound=None):
         self.cfg, self.settings, self.screen, self.events = cfg, settings, screen, events
-        self.tz = ZoneInfo(cfg["location"]["timezone"])
+        self.home = dict(cfg["location"]), cfg["prayer"]["method"]   # config.toml, when the page sets no location
+        self.wifi = None                                         # WifiSetup: the hotspot takes over the screen
         self.st = settings.get()
         self.st_version = settings.version
+        self.apply_location()
+        self.tz = ZoneInfo(cfg["location"]["timezone"])
         self.data = Data(cfg, settings, self.tz)
         self.photos = Photos(cfg)
         self.gauge = gauge or NullGauge()
@@ -1686,7 +1706,6 @@ class App:
         self.ip, self.ip_t, self.qr = None, 0.0, (None, None)
         self.offline = False                                     # demo mode: no network fetches
         self.boot_until = 0.0                                    # System screen (QR to the web page) after start-up
-        self.wifi = None                                         # WifiSetup: the hotspot takes over the screen
         self.joined_until = 0.0                                  # monotonic: keep the QR up after joining a network
         self.boot_seq, self.boot_t0 = None, 0.0                  # retro.BootSequence while it plays
         self.takeover = None                                     # a screen shown for a while outside the rotation
@@ -1736,6 +1755,9 @@ class App:
         if [t["symbol"] for t in self.st["tickers"]] != old_tickers:
             with self.data.lock:
                 self.data.kick.add("quotes")                     # fetch new tickers now, not in a minute
+        if self.apply_location():
+            self.tz = ZoneInfo(self.cfg["location"]["timezone"])
+            self.data.moved(self.tz)
         self.rebuild_slides()
         self.data.set_area(radar_area(self.cfg, self.st))
         self.brightness = self.st["display"]["brightness"]
@@ -1745,6 +1767,27 @@ class App:
         self.gauge.backlight(self.st["gauge"]["backlight"] and not self.asleep)
         self.gauge_t = 0                                         # re-evaluate the needle now
         self.last_crc = None
+
+    def apply_location(self):
+        """Use the location from the page, or config.toml's. True when it changed. cfg["location"] is changed in
+        place, because the data thread holds on to it."""
+        lo = self.st.get("location") or {}
+        if lo.get("country"):
+            loc = {"name": lo["name"] or places.country_name(lo["country"]), "lat": lo["lat"], "lon": lo["lon"],
+                   "timezone": lo["timezone"], "country": lo["country"]}
+            method = places.prayer_method(lo["country"])
+        else:
+            loc, method = dict(self.home[0]), self.home[1]
+        if loc == self.cfg["location"] and method == self.cfg["prayer"]["method"]:
+            return False
+        self.cfg["location"].clear()
+        self.cfg["location"].update(loc)
+        self.cfg["prayer"]["method"] = method
+        print(f"[location] {loc.get('name')} ({loc['lat']}, {loc['lon']}, {loc['timezone']}), prayer method {method}",
+              flush=True)
+        if self.wifi and loc.get("country"):                     # the Wi-Fi rules of where it is now
+            threading.Thread(target=self.wifi.set_country, args=(loc["country"],), daemon=True).start()
+        return True
 
     def set_brightness(self, pct):
         self.brightness = pct
@@ -2456,14 +2499,16 @@ class App:
                 self.data.kick.update({"quotes", "weather", "aqi"})
         elif name == "wifi_setup":
             return bool(self.wifi and self.wifi.request_setup())
-        elif name == "wifi_country":
-            return bool(self.wifi and self.wifi.set_country(arg))
         else:
             return False
         return True
 
-    def wifi_country(self):
-        return self.wifi.read_country() if self.wifi else None
+    def place(self):
+        """Where the display is, for the page."""
+        loc = self.cfg["location"]
+        return {"name": loc.get("name", ""), "country": loc.get("country", ""), "lat": loc.get("lat"),
+                "lon": loc.get("lon"), "timezone": loc.get("timezone", ""), "from_page": bool(self.st["location"]["country"]),
+                "prayer_method": places.method_name(self.cfg["prayer"]["method"])}
 
     def preview_png(self):
         shown = self.last_img is not None and (not self.asleep or self.sleep_on)
@@ -2513,7 +2558,8 @@ class App:
                 "weather_ok": self.data.weather is not None,
                 "cpu_temp": None if self.cpu_c is None else round(self.cpu_c, 1),
                 "games": {gid: {"state": g.state, "score": g.score, "best": g.best} for gid, g in self.games.items()},
-                "radio": self.radio.status(), "time": datetime.now(self.tz).strftime("%H:%M:%S")}
+                "radio": self.radio.status(), "time": datetime.now(self.tz).strftime("%H:%M:%S"),
+                "place": self.place()}
 
     def run(self):
         if not self.offline:

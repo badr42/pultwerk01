@@ -25,7 +25,7 @@ A Pultwerk with no network to join sets itself up from a phone:
 
 With no saved network the hotspot opens within seconds; holding both keys for 10 s opens it at once when there is no network. If a saved network can't be reached, it waits 3 minutes, then opens the hotspot and tries the saved network again every 5 minutes while nobody is using it, so a router restart sorts itself out. To change networks while connected: **More → Change Wi-Fi network** on the control page. The timings are under `[wifi]` in `config.toml`.
 
-The Wi-Fi country (which channels the radio may use) is under **More → Wi-Fi → Country** on the control page. It takes effect at once and is kept after a restart. Older installs need `bash install.sh` again before it can be changed.
+Taking it to another country: set the place under **More → Location** on the control page; the Wi-Fi country follows it.
 
 ### Making cards for new units
 
@@ -87,7 +87,7 @@ Then open the control page on your phone (same Wi-Fi): the address is printed by
 | Radio | Play / stop, previous and next station, the radio's own volume; up to 8 favourite stations (tap to play, reorder, remove); search the radio-browser.info directory (Try plays one without adding it); add any stream address |
 | Tickers | Up to 8 symbols with labels, in order; one slide each. Tadawul codes end in `.SR` (2222.SR Aramco, 1120.SR Al Rajhi, 7010.SR STC); also BTC-USD, GC=F (gold), EURSAR=X |
 | Photos | Upload from the phone (resized to 1440 px on the phone first), delete, tap one to show it now |
-| More | Three world clocks, the countdown, location (set in config.toml), refresh data now |
+| More | Three world clocks, the countdown, location (country and city: the clock, prayer times and method, weather and radar follow it; any town can be searched), refresh data now |
 
 Every change saves at once and shows on the screen within a second. To lock the page, set `password = "..."` under `[web]` in `config.toml` and restart.
 
@@ -148,4 +148,4 @@ Stop the service first for the hardware tests: `sudo systemctl stop desk-display
 
 ## Files
 
-`desk_display.py` display, gauge, sound, keys · `settings.py` everything the page can change (saved in `settings.json`) · `web.py` + `web_ui.html` the control page (standard library only) · `wifi_setup.py` + `wifi_ui.html` Wi-Fi setup hotspot · `retro.py` the start-up sequence and retro animations · `radio.py` internet radio (ffmpeg decodes, `Sound` mixes it under the tones) · `orbit.py` and `needle.py` the games · `prepare-image.sh` readies a master card · `config.example.toml` template for the Pi's `config.toml` (hardware and location) · `update.sh`, `desk-update.service`, `desk-update.timer` automatic updates · `fonts/` Inter and Noto Kufi Arabic (both SIL Open Font License).
+`desk_display.py` display, gauge, sound, keys · `settings.py` everything the page can change (saved in `settings.json`) · `web.py` + `web_ui.html` the control page (standard library only) · `wifi_setup.py` + `wifi_ui.html` Wi-Fi setup hotspot · `places.py` countries, cities and town search for the location · `retro.py` the start-up sequence and retro animations · `radio.py` internet radio (ffmpeg decodes, `Sound` mixes it under the tones) · `orbit.py` and `needle.py` the games · `prepare-image.sh` readies a master card · `config.example.toml` template for the Pi's `config.toml` (hardware and location) · `update.sh`, `desk-update.service`, `desk-update.timer` automatic updates · `fonts/` Inter and Noto Kufi Arabic (both SIL Open Font License).
