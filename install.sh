@@ -36,7 +36,7 @@ chmod 755 "$DEST/update.sh"
 echo "== packages"
 sudo apt-get update -qq
 sudo apt-get install -y python3-gpiozero python3-lgpio python3-spidev python3-numpy python3-pil \
-  python3-qrcode libraqm0 alsa-utils curl network-manager dnsmasq-base iw
+  python3-qrcode libraqm0 alsa-utils ffmpeg curl network-manager dnsmasq-base iw
 [ -x "$HOME/.venvs/display/bin/python" ] || python3 -m venv --system-site-packages "$HOME/.venvs/display"
 "$HOME/.venvs/display/bin/pip" install -q -r "$SRC/requirements.txt"
 

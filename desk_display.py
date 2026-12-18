@@ -36,6 +36,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps, 
 
 import needle
 import orbit
+import radio
 import retro
 from settings import GAUGE_METRICS, RETRO_ANIMATIONS, SCREENS, Settings, _merge as merge_settings
 from wifi_setup import HOTSPOT_IP, WifiSetup
@@ -862,6 +863,83 @@ def slide_system(app, now, arg=None):
     return c.image()
 
 
+def has_arabic(t):
+    return any("\u0600" <= ch <= "\u06ff" or "\ufb50" <= ch <= "\ufeff" for ch in t)
+
+
+def radio_text(c, y, t, size, fill, max_w, weight="Light", lines=1):
+    """Station names and song titles: Arabic or Latin, made smaller to fit, then cut with an ellipsis."""
+    t = " ".join(str(t or "").split())
+    if not t:
+        return
+    if has_arabic(t):
+        txt, kw = ar_shape(t)
+        while size > 14 and c.d.textlength(txt, font=ar_font(weight, round(size * c.k)), **kw) / c.k > max_w:
+            size -= 1
+        while len(t) > 4 and c.d.textlength(ar_shape(t)[0], font=ar_font(weight, round(size * c.k)),
+                                             **ar_shape(t)[1]) / c.k > max_w:
+            t = t[:-2].rstrip() + "…"
+        return c.ar(180, y, t, weight, size, fill)
+    size = fit_text(c, t, weight, size, max_w)
+    words, rows = t.split(" "), []
+    while words and len(rows) < lines:                 # greedy wrap, the last row takes the rest
+        row = words.pop(0)
+        while words and c.text_width(row + " " + words[0], weight, size) <= max_w:
+            row += " " + words.pop(0)
+        rows.append(row)
+    if words:
+        rows[-1] += " " + " ".join(words)
+    while c.text_width(rows[-1], weight, size) > max_w and len(rows[-1]) > 2:
+        rows[-1] = rows[-1][:-2].rstrip() + "…"
+    y0 = y - (len(rows) - 1) * size * 0.62
+    for i, row in enumerate(rows):
+        c.text(180, y0 + i * size * 1.24, row, weight, size, fill)
+
+
+def slide_radio(app, now, arg=None):
+    """The station, the song it is playing, a scrolling level band, and the favourites as dots on a tuner arc."""
+    c, r = Canvas(), app.radio
+    stations = app.st["radio"]["stations"]
+    cur = app.st["radio"]["current"] if stations else -1
+    if not r.available:
+        c.text(180, 160, "RADIO", "Light", 15, DIM, track=6)
+        c.text(180, 200, "NEEDS FFMPEG", "Light", 13, FAINT, track=3)
+        return c.image()
+    if not stations and not r.on:
+        c.text(180, 150, "RADIO", "Light", 15, DIM, track=6)
+        c.text(180, 196, "ADD STATIONS ON", "Light", 13, FAINT, track=3)
+        c.text(180, 218, "THE CONTROL PAGE", "Light", 13, FAINT, track=3)
+        return c.image()
+    playing = r.on and r.state == "playing"
+    dots = "." * (int(time.time() * 2) % 4)
+    label, col = {"playing": ("● LIVE", UP), "connecting": ("CONNECTING" + dots, DIM),
+                  "reconnecting": ("RECONNECTING" + dots, ORANGE)}.get(r.state if r.on else "", ("RADIO", DIM))
+    c.text(180, 84, label, "Light", 13, col, track=5)
+    name = r.name if r.on else stations[cur]["name"]
+    radio_text(c, 136, name, 30, FG if r.on else DIM, 270, "Light")
+    if r.on and r.title:
+        radio_text(c, 190, r.title, 15, DIM, 250, "Light", lines=2)
+    levels = list(r.levels)[-36:] if playing else []
+    levels = [0.0] * (36 - len(levels)) + levels
+    for i, lv in enumerate(levels):                    # newest on the right
+        x, hh = 92 + i * 5, 1 + lv * 26
+        c.line([(x, 250 - hh), (x, 250 + hh)], FG if playing else FAINT, 2.2 if playing else 1.2)
+    if len(stations) > 1:                              # favourites on the arc at the top, like a tuner scale
+        c.arc(180, 180, 167, -150, -30, FAINT, 1)
+        for i in range(len(stations)):
+            a = math.radians(-150 + 120 * i / (len(stations) - 1))
+            x, y = 180 + math.cos(a) * 167, 180 + math.sin(a) * 167
+            on = i == cur and (not r.on or r.url == stations[i]["url"])
+            c.circle(x, y, 4.5 if on else 2.4, fill=ORANGE if on else DIM)
+    hint = "B  STOP" if r.on else "B  PLAY"
+    if len(stations) > 1:
+        hint += "   ·   HOLD B  NEXT"
+    c.text(180, 300, hint, "Light", 11, FAINT, track=3)
+    if stations and cur >= 0 and (not r.on or r.url == stations[cur]["url"]):   # not while trying one from the page
+        c.text(180, 322, f"{cur + 1} / {len(stations)}", "Light", 11, FAINT, track=3)
+    return c.image()
+
+
 def compass(deg):
     return ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][int((deg + 22.5) // 45) % 8]
 
@@ -1178,7 +1256,8 @@ RENDERERS = {"photo": None, "orbit": None, "needle": None, "clock": slide_clock,
              "occasions": slide_occasions, "price": slide_price, "weather": slide_weather, "forecast": slide_forecast,
              "uv": slide_uv, "wind": slide_wind, "aqi": slide_aqi, "sun": slide_sun, "moon": slide_moon,
              "prayer": slide_prayer, "worldclock": slide_worldclock, "countdown": slide_countdown,
-             "calendar": slide_calendar, "progress": slide_progress, "system": slide_system, "retro": None}
+             "calendar": slide_calendar, "progress": slide_progress, "system": slide_system, "radio": slide_radio,
+             "retro": None}
 ANNOUNCE_SECONDS = 15                  # how long an announcement's screen stays up
 RETRO_FPS = 15                         # frame rate asked for while something moves; the Pi manages about 10-15
 SLEEP_FPS = 6                          # sleep animations move slowly
@@ -1189,6 +1268,8 @@ ALARM_SNOOZE_S = 600                   # a key hides the alarm this long (unless
 ALARM_CLEAR_C = 5                      # the alarm ends this far under the limit
 GAMES = {"orbit": orbit.Orbit, "needle": needle.Needle}   # screen id -> game; each is its own screen
 SLEEP_PREVIEW_S = 5                    # and this long each in the preview from the page
+RADIO_FPS = 8                          # the radio screen's level band moves at this rate
+RADIO_RESUME_S = 600                   # after a restart (an update) within this long, the radio plays on
 
 
 # --------------------------------------------------------------------------- gauge
@@ -1324,6 +1405,8 @@ class Sound:
 
     BLOCK_S = 0.02                                       # 20 ms blocks to the open aplay
     MAX_WAITING_S = 3                                    # drop a sound when this much is already queued
+    DUCK = 0.3                                           # the radio drops to this while a tone plays
+    RADIO_PIPE_S = 0.15                                  # more in the pipe while the radio plays: no gaps when busy
 
     def __init__(self, cfg):
         self.cfg = cfg["sound"]
@@ -1333,6 +1416,8 @@ class Sound:
         self.keep_open = bool(self.cfg.get("keep_open", True))
         self.pending = bytearray()                       # raw PCM waiting for the open aplay
         self.cache = {}
+        self.radio = None                                # radio.Radio, mixed under the tones
+        self.duck = 1.0
         if not self.enabled:
             print("[sound] aplay not found or sound disabled; silent", flush=True)
         elif self.keep_open:
@@ -1347,16 +1432,21 @@ class Sound:
             p = None
             try:
                 p = subprocess.Popen(cmd, stdin=subprocess.PIPE)          # its errors go to the journal
-                try:                                     # a 64 KB pipe would hold ~1.5 s of silence ahead of each sound
-                    import fcntl
-                    fcntl.fcntl(p.stdin, fcntl.F_SETPIPE_SZ, 4096)
-                except (ImportError, AttributeError, OSError):
-                    pass
+                pipe = self._pipe_size(p, 4096)
                 while True:
                     with self.lock:
                         chunk = bytes(self.pending[:block])
                         del self.pending[:block]
-                    p.stdin.write(chunk.ljust(block, b"\0") if chunk else silence)   # blocks: paces the loop
+                    radio = self.radio.read(block) if self.radio else None
+                    want = max(4096, int(self.rate * self.RADIO_PIPE_S) * 2) if radio is not None else 4096
+                    if want != pipe:
+                        pipe = self._pipe_size(p, want, pipe)
+                    if radio is not None:
+                        out = self._mix(radio, chunk, block)
+                    else:
+                        self.duck = 1.0
+                        out = chunk.ljust(block, b"\0") if chunk else silence
+                    p.stdin.write(out)                   # blocks: paces the loop
                     p.stdin.flush()
             except Exception as e:
                 print(f"[sound] aplay stopped: {e!r}; reopening", flush=True)
@@ -1368,6 +1458,27 @@ class Sound:
                 p.kill()
                 p.wait()
             time.sleep(2)
+
+    @staticmethod
+    def _pipe_size(p, size, old=None):
+        """A 64 KB pipe would hold ~1.5 s of silence ahead of each sound, so keep it small; a bit larger
+        while the radio plays, so a busy moment does not leave a gap."""
+        try:
+            import fcntl
+            fcntl.fcntl(p.stdin, fcntl.F_SETPIPE_SZ, size)
+            return size
+        except (ImportError, AttributeError, OSError):
+            return old if old is not None else size      # shrinking fails while the pipe is fuller: later
+
+    def _mix(self, radio, chunk, block):
+        """Radio (float samples, volume applied) plus the tones; the radio dips while a tone plays."""
+        target = self.DUCK if chunk else 1.0
+        new = target if target < self.duck else self.duck + (target - self.duck) * 0.25   # quick down, slow up
+        x = radio * np.linspace(self.duck, new, len(radio), dtype=np.float32)
+        self.duck = new
+        if chunk:
+            x += np.frombuffer(chunk.ljust(block, b"\0"), "<i2")
+        return np.clip(x, -32768, 32767).astype("<i2").tobytes()
 
     def _tone(self, notes, vol):
         """notes: list of (freq_hz, seconds, gap_seconds[, voice]) with a soft envelope on each note.
@@ -1486,10 +1597,10 @@ def setup_buttons(cfg, events):
     from gpiozero import Button
     b = cfg["buttons"]
     a = Button(b["cycle"], pull_up=True, bounce_time=0.03, hold_time=b.get("long_press_seconds", 1.5))
-    r = Button(b["radar"], pull_up=True, bounce_time=0.03)
+    r = Button(b["radar"], pull_up=True, bounce_time=0.03, hold_time=b.get("long_press_seconds", 1.5))
     both_s = b.get("both_seconds", 3)
     setup_s = b.get("setup_seconds", 10)                       # keep holding both: the Wi-Fi setup screen
-    st = {"held": False, "both": False, "timers": []}          # both: the keys were down together; no single action
+    st = {"held": False, "b_held": False, "both": False, "timers": []}   # both: the keys were down together; no single action
     lock = threading.Lock()
 
     def both_down():
@@ -1535,14 +1646,21 @@ def setup_buttons(cfg, events):
         if a.is_pressed:
             both_down()
 
+    def r_held():                                               # the radio screen: next station; elsewhere as B
+        if st["both"] or a.is_pressed:
+            return
+        st["b_held"] = True
+        events.put("B_long")
+
     def r_released():                                           # on release, so holding both does not open the radar
         events.put(f"B_up@{time.monotonic():.4f}")
-        if not st["both"]:
+        if not st["both"] and not st["b_held"]:
             events.put("B")
+        st["b_held"] = False
         released()
 
     a.when_pressed, a.when_held, a.when_released = a_pressed, a_held, a_released
-    r.when_pressed, r.when_released = r_pressed, r_released
+    r.when_pressed, r.when_held, r.when_released = r_pressed, r_held, r_released
     return a, r
 
 
@@ -1583,6 +1701,12 @@ class App:
         self.game_t, self.game_keys, self.game_taps, self.game_presses = 0.0, {"A": False, "B": False}, set(), []
         self.temp_fn = cpu_temp
         self.cpu_c, self.alarm, self.alarm_check, self.alarm_hits = None, None, 0.0, 0
+        mixed = bool(sound and sound.enabled and sound.keep_open)
+        self.radio = radio.Radio(sound.rate if sound else 22050, paced=not mixed)   # paced: plays into nothing
+        if mixed:
+            sound.radio = self.radio
+        self.radio.volume = self.st["radio"]["volume"]
+        self.radio_saved = 0.0
         self.lock = threading.Lock()
         self.rebuild_slides()
 
@@ -1615,6 +1739,7 @@ class App:
         self.rebuild_slides()
         self.data.set_area(radar_area(self.cfg, self.st))
         self.brightness = self.st["display"]["brightness"]
+        self.radio.volume = self.st["radio"]["volume"]
         if not self.asleep:                                      # asleep: used when it wakes
             self.screen.set_level(self.brightness)
         self.gauge.backlight(self.st["gauge"]["backlight"] and not self.asleep)
@@ -1750,7 +1875,8 @@ class App:
             return False
         if self.takeover:
             return self.takeover["kind"] in ("retro", "sleep") or (self.takeover.get("flourish") and time.time() - self.takeover["t0"] < 1)
-        return self.slides[self.idx][0] == "retro" or self.slides[self.idx][0] in self.games
+        kind = self.slides[self.idx][0]
+        return kind == "retro" or kind in self.games or (kind == "radio" and self.radio.state == "playing")
 
     def show_for(self, kind, arg, seconds, flourish=False):
         self.takeover = {"kind": kind, "arg": arg, "t0": time.time(), "until": time.time() + seconds, "flourish": flourish}
@@ -1910,6 +2036,75 @@ class App:
             al["snooze_until"], al["ack_temp"] = time.time() + ALARM_SNOOZE_S, al["temp"]
         self.last_crc = None
 
+    # -- radio (radio.py; Sound mixes it under the tones)
+    def on_radio(self):
+        """The radio screen is up, not covered by anything."""
+        return (not self.radar and not self.takeover and not self.boot_seq and not self.boot_until
+                and not self.alarm_shown() and not (self.wifi and self.wifi.active) and 0 <= self.idx < len(self.slides)
+                and self.slides[self.idx][0] == "radio")
+
+    def radio_play(self, idx=None):
+        """Play a favourite (the current one when idx is None)."""
+        stations = self.st["radio"]["stations"]
+        if not stations:
+            return False
+        idx = self.st["radio"]["current"] if idx is None else int(idx) % len(stations)
+        st = stations[idx]
+        if not self.radio.play(st["url"], st["name"]):
+            return False
+        if idx != self.st["radio"]["current"]:
+            self.settings.update({"radio": {"current": idx}})
+            self.st["radio"]["current"] = idx
+        if len(stations) > 1 and not self.asleep:                # the needle tunes across the dial to it
+            frac = idx / (len(stations) - 1)
+            self.gauge_t = time.time() + 6                       # tick_gauge leaves it there ~10 s
+
+            def tune():
+                self.gauge.show(0 if frac > 0.5 else 1)
+                self.gauge.show(frac)
+            threading.Thread(target=tune, daemon=True).start()
+        self.radio_save()
+        self.last_crc = None
+        return True
+
+    def radio_stop(self):
+        self.radio.stop()
+        self.radio_save()
+        self.last_crc = None
+
+    def radio_next(self, step=1):
+        n = len(self.st["radio"]["stations"])
+        return bool(n) and self.radio_play((self.st["radio"]["current"] + step) % n)
+
+    def radio_try(self, arg):
+        """Play a station from the search on the page without adding it."""
+        url, name = str((arg or {}).get("url") or "").strip(), str((arg or {}).get("name") or "").strip()[:60]
+        if not url.startswith(("http://", "https://")):
+            return False
+        ok = self.radio.play(url, name or url)
+        self.last_crc = None
+        return ok
+
+    def radio_save(self):
+        """Remember whether the radio is on, so a restart (an update) carries on playing."""
+        self.radio_saved = time.time()
+        path = Path(self.settings.path).with_name("radio.json")
+        try:
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"on": self.radio.on, "t": self.radio_saved}))
+            os.replace(tmp, path)
+        except Exception as e:
+            print(f"[radio] state not saved: {e!r}", flush=True)
+
+    def radio_resume(self):
+        try:
+            d = json.loads(Path(self.settings.path).with_name("radio.json").read_text())
+        except Exception:
+            return
+        if d.get("on") and time.time() - float(d.get("t", 0)) < RADIO_RESUME_S:
+            print("[radio] playing on after a restart", flush=True)
+            self.radio_play()
+
     # -- games (orbit.py, needle.py)
     @property
     def game(self):
@@ -2057,6 +2252,8 @@ class App:
             if not (offline and self.wifi.request_setup()):     # online: the QR code to the control page
                 self.ip_t, self.joined_until = 0.0, time.monotonic() + CONNECT_SCREEN_S
             return True
+        if ev == "B_long" and not (self.on_radio() and not self.asleep):
+            ev = "B"                                             # a long B is only special on the radio screen
         if self.alarm_shown() and ev in ("A_short", "B", "A_long", "AB_long"):
             self.beep("key", now)
             self.alarm_snooze()
@@ -2064,6 +2261,18 @@ class App:
         if ev == "alarm_test":
             self.alarm_test()
             return True
+        if ev.startswith("radio_"):                              # from the page; also while asleep
+            name, _, arg = ev.partition(":")
+            arg = json.loads(arg or "null")
+            if name == "radio_play":
+                self.radio_play(arg if isinstance(arg, int) else None)
+            elif name == "radio_stop":
+                self.radio_stop()
+            elif name == "radio_next":
+                self.radio_next(-1 if arg == -1 else 1)
+            elif name == "radio_try":
+                self.radio_try(arg)
+            return self.on_radio()
         if self.on_game() and not self.asleep:
             r = self.game_event(ev)
             if r is not None:
@@ -2077,6 +2286,17 @@ class App:
             ev = "retro:"
         if ev in ("A_short", "B", "prev", "A_long") or ev.startswith(("show:", "retro:")):
             self.last_input = time.time()
+        if ev in ("B", "B_long") and self.on_radio() and not self.asleep:
+            self.beep("key", now)
+            self.last_input = time.time()
+            if ev == "B_long":
+                self.radio_next()
+            elif self.radio.on:
+                self.radio_stop()
+            else:
+                self.radio_play()
+            self.slide_t = time.time()                           # stay on the radio screen a while longer
+            return True
         if self.boot_seq and (ev in ("A_short", "B", "prev", "sleep_preview") or ev.startswith(("show:", "retro:"))):
             self.boot_seq = None                                       # a key or the page skips the start-up
             self.slide_t = time.time()
@@ -2216,6 +2436,14 @@ class App:
             self.events.put("alarm_test")
         elif name == "sleep_preview":
             self.events.put("sleep_preview")
+        elif name in ("radio_play", "radio_stop", "radio_next", "radio_try"):   # done on the display thread
+            if not self.radio.available:
+                return False
+            if name == "radio_play" and not self.settings.get()["radio"]["stations"]:   # saved, maybe not applied yet
+                return False
+            if name == "radio_try" and not str((arg or {}).get("url", "")).startswith(("http://", "https://")):
+                return False
+            self.events.put(f"{name}:{json.dumps(arg)}")
         elif name == "sound_test" and self.sound:
             self.sound.play(str(arg), self.st["sound"]["volume"])
         elif name == "gauge_test":
@@ -2256,6 +2484,8 @@ class App:
             self.ip, self.ip_t = local_ip(), time.time()
         if kind == "retro":
             label = f"retro · {self.anim_id}" if self.anim_id else "retro"
+        if kind == "radio" and self.radio.on:
+            label = f"radio · {self.radio.name}"
         if kind in self.games:
             g = self.game
             label = {"demo": f"{kind} · best {g.best}" if g.best else kind, "play": f"{kind} · playing, {g.score}",
@@ -2282,7 +2512,8 @@ class App:
                 "photos": len(self.photos.files()), "quotes_ok": sorted(self.data.quotes),
                 "weather_ok": self.data.weather is not None,
                 "cpu_temp": None if self.cpu_c is None else round(self.cpu_c, 1),
-                "games": {gid: {"state": g.state, "score": g.score, "best": g.best} for gid, g in self.games.items()}, "time": datetime.now(self.tz).strftime("%H:%M:%S")}
+                "games": {gid: {"state": g.state, "score": g.score, "best": g.best} for gid, g in self.games.items()},
+                "radio": self.radio.status(), "time": datetime.now(self.tz).strftime("%H:%M:%S")}
 
     def run(self):
         if not self.offline:
@@ -2298,10 +2529,13 @@ class App:
                 self.boot_until = time.time() + 20
             self.beep("boot", force=not self.st["sound"]["muted"] and self.st["sound"]["events"].get("boot"))
         self.gauge.backlight(self.st["gauge"]["backlight"])
+        self.radio_resume()
         try:
             while True:
                 now = datetime.now(self.tz)
                 self.apply_settings()
+                if self.radio.on and time.time() - self.radio_saved > 60:
+                    self.radio_save()
                 changed = False
                 while True:
                     try:
@@ -2374,6 +2608,8 @@ class App:
                 elif zlib.crc32(im.tobytes()) != self.last_crc:
                     self.push(im)
                 period = 1 / RETRO_FPS if self.animating() else 0.1 if self.radar else 0.5
+                if self.on_radio() and self.radio.state == "playing":
+                    period = 1 / RADIO_FPS
                 time.sleep(max(0.01, period - (time.time() - t0)))
         finally:
             self.data.stop.set()
