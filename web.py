@@ -20,7 +20,7 @@ hotspot takes the code on the screen. Anything else redirects to /wifi, which ma
 
     GET  /wifi                   the setup page (wifi_ui.html)
     GET  /api/wifi               setup state and nearby networks
-    POST /api/wifi               {"ssid": ..., "password": ...}: try that network
+    POST /api/wifi               {"ssid": ..., "password": ..., "country": "SA"}: try that network
 """
 import base64
 import hmac
@@ -147,7 +147,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "not found"})
         try:
             a = self._json()
-            err = self.wifi.request_join(a.get("ssid"), a.get("password"))
+            err = self.wifi.request_join(a.get("ssid"), a.get("password"), a.get("country"))
         except (ValueError, AttributeError):
             err = "Could not read that."
         self._send(400 if err else 200, {"error": err} if err else {"ok": True})

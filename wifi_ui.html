@@ -17,7 +17,7 @@
 }}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.4}
-button,input{font:inherit;color:inherit}
+button,input,select{font:inherit;color:inherit}
 .wrap{max-width:460px;margin:0 auto;padding:calc(22px + env(safe-area-inset-top)) 16px 32px}
 .brand{font-size:11px;letter-spacing:.32em;font-weight:600;color:var(--mute);text-align:center}
 h1{font-size:22px;font-weight:600;margin:14px 0 4px;text-align:center}
@@ -30,7 +30,7 @@ h1{font-size:22px;font-weight:600;margin:14px 0 4px;text-align:center}
 .net .meta{font-size:12px;color:var(--mute);flex:none}
 .net.on{background:color-mix(in srgb,var(--accent) 14%,transparent)}
 label{display:block;font-size:13px;color:var(--mute);margin:16px 2px 6px}
-input[type=text],input[type=password]{width:100%;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card);font-size:16px}
+input[type=text],input[type=password],select{width:100%;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--card);font-size:16px}
 .show{display:flex;align-items:center;gap:8px;margin:10px 2px 0;font-size:13px;color:var(--mute)}
 .go{width:100%;margin-top:18px;padding:14px;border:0;border-radius:12px;background:var(--accent);color:var(--accent-ink);font-weight:600;cursor:pointer}
 .go:disabled{opacity:.5}
@@ -53,6 +53,8 @@ input[type=text],input[type=password]{width:100%;padding:12px 14px;border:1px so
       <input type="text" id="ssid" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="32">
     </div>
     <button class="link" id="other" type="button">Network not listed?</button>
+    <label for="country">Country</label>
+    <select id="country"><option value="">Not set</option></select>
     <label for="pw">Password <span id="open-note"></span></label>
     <input type="password" id="pw" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="63">
     <div class="show"><input type="checkbox" id="showpw"><span>Show password</span></div>
@@ -70,6 +72,10 @@ input[type=text],input[type=password]{width:100%;padding:12px 14px;border:1px so
 </div>
 <script>
 const $ = s => document.querySelector(s);
+// Wi-Fi rules differ by country (which channels may be used): set it so networks on every allowed channel work
+const COUNTRIES = [["AF","Afghanistan"],["AL","Albania"],["DZ","Algeria"],["AD","Andorra"],["AO","Angola"],["AG","Antigua and Barbuda"],["AR","Argentina"],["AM","Armenia"],["AU","Australia"],["AT","Austria"],["AZ","Azerbaijan"],["BS","Bahamas"],["BH","Bahrain"],["BD","Bangladesh"],["BB","Barbados"],["BY","Belarus"],["BE","Belgium"],["BZ","Belize"],["BJ","Benin"],["BT","Bhutan"],["BO","Bolivia"],["BA","Bosnia and Herzegovina"],["BW","Botswana"],["BR","Brazil"],["BN","Brunei"],["BG","Bulgaria"],["BF","Burkina Faso"],["BI","Burundi"],["KH","Cambodia"],["CM","Cameroon"],["CA","Canada"],["CV","Cape Verde"],["CF","Central African Republic"],["TD","Chad"],["CL","Chile"],["CN","China"],["CO","Colombia"],["KM","Comoros"],["CG","Congo"],["CD","Congo (DRC)"],["CR","Costa Rica"],["CI","Côte d'Ivoire"],["HR","Croatia"],["CU","Cuba"],["CY","Cyprus"],["CZ","Czechia"],["DK","Denmark"],["DJ","Djibouti"],["DM","Dominica"],["DO","Dominican Republic"],["EC","Ecuador"],["EG","Egypt"],["SV","El Salvador"],["GQ","Equatorial Guinea"],["ER","Eritrea"],["EE","Estonia"],["SZ","Eswatini"],["ET","Ethiopia"],["FJ","Fiji"],["FI","Finland"],["FR","France"],["GA","Gabon"],["GM","Gambia"],["GE","Georgia"],["DE","Germany"],["GH","Ghana"],["GR","Greece"],["GD","Grenada"],["GT","Guatemala"],["GN","Guinea"],["GW","Guinea-Bissau"],["GY","Guyana"],["HT","Haiti"],["HN","Honduras"],["HK","Hong Kong"],["HU","Hungary"],["IS","Iceland"],["IN","India"],["ID","Indonesia"],["IR","Iran"],["IQ","Iraq"],["IE","Ireland"],["IL","Israel"],["IT","Italy"],["JM","Jamaica"],["JP","Japan"],["JO","Jordan"],["KZ","Kazakhstan"],["KE","Kenya"],["KI","Kiribati"],["KW","Kuwait"],["KG","Kyrgyzstan"],["LA","Laos"],["LV","Latvia"],["LB","Lebanon"],["LS","Lesotho"],["LR","Liberia"],["LY","Libya"],["LI","Liechtenstein"],["LT","Lithuania"],["LU","Luxembourg"],["MO","Macao"],["MG","Madagascar"],["MW","Malawi"],["MY","Malaysia"],["MV","Maldives"],["ML","Mali"],["MT","Malta"],["MH","Marshall Islands"],["MR","Mauritania"],["MU","Mauritius"],["MX","Mexico"],["FM","Micronesia"],["MD","Moldova"],["MC","Monaco"],["MN","Mongolia"],["ME","Montenegro"],["MA","Morocco"],["MZ","Mozambique"],["MM","Myanmar"],["NA","Namibia"],["NR","Nauru"],["NP","Nepal"],["NL","Netherlands"],["NZ","New Zealand"],["NI","Nicaragua"],["NE","Niger"],["NG","Nigeria"],["KP","North Korea"],["MK","North Macedonia"],["NO","Norway"],["OM","Oman"],["PK","Pakistan"],["PW","Palau"],["PS","Palestine"],["PA","Panama"],["PG","Papua New Guinea"],["PY","Paraguay"],["PE","Peru"],["PH","Philippines"],["PL","Poland"],["PT","Portugal"],["PR","Puerto Rico"],["QA","Qatar"],["RO","Romania"],["RU","Russia"],["RW","Rwanda"],["KN","Saint Kitts and Nevis"],["LC","Saint Lucia"],["VC","Saint Vincent and the Grenadines"],["WS","Samoa"],["SM","San Marino"],["ST","São Tomé and Príncipe"],["SA","Saudi Arabia"],["SN","Senegal"],["RS","Serbia"],["SC","Seychelles"],["SL","Sierra Leone"],["SG","Singapore"],["SK","Slovakia"],["SI","Slovenia"],["SB","Solomon Islands"],["SO","Somalia"],["ZA","South Africa"],["KR","South Korea"],["SS","South Sudan"],["ES","Spain"],["LK","Sri Lanka"],["SD","Sudan"],["SR","Suriname"],["SE","Sweden"],["CH","Switzerland"],["SY","Syria"],["TW","Taiwan"],["TJ","Tajikistan"],["TZ","Tanzania"],["TH","Thailand"],["TL","Timor-Leste"],["TG","Togo"],["TO","Tonga"],["TT","Trinidad and Tobago"],["TN","Tunisia"],["TR","Türkiye"],["TM","Turkmenistan"],["TV","Tuvalu"],["UG","Uganda"],["UA","Ukraine"],["AE","United Arab Emirates"],["GB","United Kingdom"],["US","United States"],["UY","Uruguay"],["UZ","Uzbekistan"],["VU","Vanuatu"],["VA","Vatican City"],["VE","Venezuela"],["VN","Vietnam"],["YE","Yemen"],["ZM","Zambia"],["ZW","Zimbabwe"]];
+let countryTouched = false;
+for (const [code, name] of COUNTRIES) $("#country").add(new Option(name, code));
 let chosen = null, typed = false, waiting = false, drawn = "";
 
 function bars(signal) { return signal > 66 ? "strong" : signal > 33 ? "good" : "weak"; }
@@ -144,12 +150,14 @@ async function poll() {
     else {
       if (waiting || v.error) showForm(v.error);
       draw(v.networks);
+      if (!countryTouched && v.country && $("#country").value !== v.country) $("#country").value = v.country;
     }
   } catch (e) { /* the hotspot is down while it tries the network */ }
 }
 
 $("#other").onclick = () => { setTyped(!typed); if (typed) $("#ssid").focus(); };
 $("#ssid").oninput = refresh;
+$("#country").onchange = () => { countryTouched = true; };
 $("#pw").oninput = refresh;
 $("#showpw").onchange = e => { $("#pw").type = e.target.checked ? "text" : "password"; };
 $("#go").onclick = async () => {
@@ -157,7 +165,7 @@ $("#go").onclick = async () => {
   $("#go").disabled = true;
   try {
     const r = await fetch("/api/wifi", {method: "POST", headers: {"Content-Type": "application/json"},
-                                        body: JSON.stringify({ssid, password: $("#pw").value})});
+                                        body: JSON.stringify({ssid, password: $("#pw").value, country: $("#country").value})});
     const a = await r.json();
     if (r.ok) wait(ssid);
     else showForm(a.error);

@@ -48,6 +48,7 @@ cycle = 22                         # Button A: short = next slide, long = sleep/
 radar = 23                         # Button B: toggle radar
 long_press_seconds = 1.5
 both_seconds = 3                   # hold A and B together this long for a retro animation
+setup_seconds = 10                 # keep holding: control page QR, or the Wi-Fi setup when offline
 
 [gauge]
 enabled = true

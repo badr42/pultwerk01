@@ -5,9 +5,11 @@
 
 The Pi has one radio: it cannot scan or join while the hotspot is up, so the network list is read just
 before the hotspot starts, and known networks are retried by taking the hotspot down for a moment.
-Everything goes through nmcli (NetworkManager); install.sh allows this user to change networks.
+Everything goes through nmcli (NetworkManager); install.sh allows this user to change networks, and to set the
+Wi-Fi country (which channels the radio may use) with raspi-config or iw.
 Times are monotonic because the clock jumps when the Pi first reaches a time server.
 """
+import re
 import secrets
 import shutil
 import subprocess
@@ -20,6 +22,7 @@ CLIENT_CON_PREFIX = "wifi-"
 PASSWORD_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"       # nothing that reads like another on a small screen
 WIFI_TYPE = "802-11-wireless"
 PAGE_IDLE = 300                                            # seconds a visit to the page keeps the hotspot up
+COUNTRY_RE = re.compile(r"^[A-Z]{2}$")                     # ISO 3166-1 alpha-2; the page offers the list
 
 
 def split_terse(line):
@@ -56,7 +59,8 @@ class WifiSetup:
         self.hotspot_password = "".join(secrets.choice(PASSWORD_LETTERS) for _ in range(8))
         self.lock = threading.Lock()
         self.wake = threading.Event()
-        self.state = "idle"                                        # idle | hotspot | joining
+        self.state = "idle"                                        # idle | starting | hotspot | joining
+        self.country = None                                        # Wi-Fi country, read before the hotspot starts
         self.error = None
         self.networks = []
         self.joining_ssid = None
@@ -128,8 +132,44 @@ class WifiSetup:
         with self.lock:
             self.networks = sorted(best.values(), key=lambda n: -n["signal"])
 
+    # -- Wi-Fi country
+    def read_country(self):
+        """The radio's country code, or None when it is not set (00) or iw is missing."""
+        if not shutil.which("iw"):
+            return None
+        try:
+            out = subprocess.run(["iw", "reg", "get"], capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        m = re.search(r"^country ([A-Z]{2}):", out, re.M)          # the first is the global one, not a phy's own
+        return m.group(1) if m else None
+
+    def set_country(self, code):
+        """Set and keep the Wi-Fi country: raspi-config writes it to the boot command line too."""
+        if not code or code == self.country:
+            return
+        tries = []
+        if shutil.which("raspi-config"):
+            tries.append(["sudo", "-n", shutil.which("raspi-config"), "nonint", "do_wifi_country", code])
+        if shutil.which("iw"):
+            tries.append(["sudo", "-n", shutil.which("iw"), "reg", "set", code])
+        for cmd in tries:
+            try:
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                print(f"[wifi] country {code}: {e!r}", flush=True)
+                continue
+            if r.returncode == 0:
+                print(f"[wifi] country set to {code}", flush=True)
+                with self.lock:
+                    self.country = code
+                time.sleep(1)                                      # the radio takes the new rules in a moment
+                return
+            print(f"[wifi] country {code}: {r.stderr.strip()}", flush=True)
+
     # -- hotspot
     def start_hotspot(self):
+        self.country = self.read_country()
         self.scan()
         self.nm("radio", "wifi", "on")
         self.nm("connection", "delete", "id", HOTSPOT_CON)
@@ -171,12 +211,13 @@ class WifiSetup:
         return recent or self.has_client
 
     # -- joining
-    def join(self, ssid, password):
+    def join(self, ssid, password, country=None):
         with self.lock:
             self.state, self.joining_ssid, self.error = "joining", ssid, None
             known = next((n for n in self.networks if n["ssid"] == ssid), None)
         time.sleep(self.drop_delay)
         self.stop_hotspot()
+        self.set_country(country)                                  # with the hotspot down, so it is not dropped
         con = CLIENT_CON_PREFIX + ssid
         self.nm("connection", "delete", "id", con)
         args = ["connection", "add", "type", "wifi", "ifname", self.iface, "con-name", con, "ssid", ssid, "autoconnect", "yes"]
@@ -286,26 +327,31 @@ class WifiSetup:
             networks = list(self.networks)
         if state == "joining":
             stage = "joining"
+        elif state == "starting":
+            stage = "starting"
         elif state == "hotspot" and (self.page_t is not None or self.has_client):
             stage = "open"
         else:
             stage = "join"
-        return {"stage": stage, "ssid": ssid, "error": error, "networks": networks}
+        return {"stage": stage, "ssid": ssid, "error": error, "networks": networks, "country": self.country}
 
     def join_qr(self):
         return f"WIFI:T:WPA;S:{self.hotspot_ssid};P:{self.hotspot_password};;"
 
-    def request_join(self, ssid, password):
+    def request_join(self, ssid, password, country=None):
         """Called from the web server. Returns an error message, or None when the attempt will start."""
         ssid, password = str(ssid or ""), str(password or "")
+        country = str(country or "").strip().upper() or None
         if not 1 <= len(ssid.encode()) <= 32:
             return "Enter a network name."
         if password and not 8 <= len(password) <= 63:
             return "Wi-Fi passwords are 8 to 63 characters."
+        if country and not COUNTRY_RE.match(country):
+            return "Pick a country from the list."
         with self.lock:
             if self.state != "hotspot":
                 return "Busy, try again in a moment."
-            self.state, self.joining_ssid, self.pending = "joining", ssid, (ssid, password)
+            self.state, self.joining_ssid, self.pending = "joining", ssid, (ssid, password, country)
         self.wake.set()
         return None
 
@@ -316,6 +362,7 @@ class WifiSetup:
         with self.lock:
             if self.state != "idle":
                 return True
+            self.state = "starting"                                # the screen says so while it scans
             self.force = True
             self.error = None
         self.page_t = None

@@ -811,11 +811,18 @@ def draw_qr(c, app, text):
     return True
 
 
+CONNECT_SCREEN_S = 60                                    # both keys held 10 s while online: the control page QR
+
+
 def slide_wifi(app, now=None, arg=None):
     """Wi-Fi setup: join the hotspot, then open the page, then wait while it tries the network."""
     c = Canvas()
     w = app.wifi
     v = w.view()
+    if v["stage"] == "starting":
+        c.text(180, 150, "WI-FI SETUP", "Light", 14, DIM, track=4)
+        c.text(180, 190, "OPENING", "Light", 22, FG)
+        return c.image()
     if v["stage"] == "joining":
         c.text(180, 150, "CONNECTING", "Light", 14, DIM, track=4)
         c.text(180, 190, (v["ssid"] or "SAVED WI-FI")[:22], "Light", 22, FG)
@@ -1481,7 +1488,8 @@ def setup_buttons(cfg, events):
     a = Button(b["cycle"], pull_up=True, bounce_time=0.03, hold_time=b.get("long_press_seconds", 1.5))
     r = Button(b["radar"], pull_up=True, bounce_time=0.03)
     both_s = b.get("both_seconds", 3)
-    st = {"held": False, "both": False, "timer": None}         # both: the keys were down together; no single action
+    setup_s = b.get("setup_seconds", 10)                       # keep holding both: the Wi-Fi setup screen
+    st = {"held": False, "both": False, "timers": []}          # both: the keys were down together; no single action
     lock = threading.Lock()
 
     def both_down():
@@ -1489,16 +1497,20 @@ def setup_buttons(cfg, events):
             if st["both"]:
                 return
             st["both"] = True
-            st["timer"] = threading.Timer(both_s, lambda: a.is_pressed and r.is_pressed and events.put("AB_long"))
-            st["timer"].daemon = True
-            st["timer"].start()
+            st["timers"] = []
+            for secs, ev in ((both_s, "AB_long"), (setup_s, "AB_setup")):
+                if secs and secs > 0:
+                    t = threading.Timer(secs, lambda ev=ev: a.is_pressed and r.is_pressed and events.put(ev))
+                    t.daemon = True
+                    t.start()
+                    st["timers"].append(t)
 
     def released():
         with lock:
             if st["both"] and not a.is_pressed and not r.is_pressed:
                 st["both"] = False
-                if st["timer"]:
-                    st["timer"].cancel()
+                for t in st["timers"]:
+                    t.cancel()
 
     def a_pressed():
         events.put(f"A_down@{time.monotonic():.4f}")                                    # raw key state, for the game
@@ -2030,6 +2042,21 @@ class App:
                 self.game_taps.add(name[0])
                 self.game_presses.append((name[0], float(at) if at else time.monotonic()))
             return False
+        if ev == "AB_setup":                                    # both keys held 10 s: how to connect to Pultwerk
+            self.beep("key", now)
+            self.stop_game()
+            self.boot_seq = None
+            self.end_takeover()
+            self.set_radar(False)
+            self.last_input = time.time()
+            if self.asleep:
+                self.toggle_sleep(now)
+            if self.wifi and self.wifi.active:
+                return True
+            offline = bool(self.wifi and self.wifi.enabled and self.wifi.online() is False)
+            if not (offline and self.wifi.request_setup()):     # online: the QR code to the control page
+                self.ip_t, self.joined_until = 0.0, time.monotonic() + CONNECT_SCREEN_S
+            return True
         if self.alarm_shown() and ev in ("A_short", "B", "A_long", "AB_long"):
             self.beep("key", now)
             self.alarm_snooze()
