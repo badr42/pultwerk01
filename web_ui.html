@@ -170,9 +170,12 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:30px 0 calc(4
       <div class="row"><div class="grow"><div class="name">Sleep at night</div><div class="desc">Dial light off, then the screen after its sleep animation; any key wakes it</div></div>
         <label class="sw"><input type="checkbox" id="night"><span></span></label></div>
       <div class="split" id="nightBox"><label>Sleep at<input type="time" id="sleepAt"></label><label>Wake at<input type="time" id="wakeAt"></label></div>
-      <div class="row"><div class="grow"><div class="name">Sleep animation</div><div class="desc">Cat, robot, night sky, moon and standby light, 2 min each, dimmed. Or Red clock: the time in deep red all night, as dim as it goes. Also after a long press on NEXT.</div></div>
+      <div class="row"><div class="grow"><div class="name">Red clock at night</div><div class="desc">While asleep, the time in deep red all night instead of going dark, as dim as the screen goes</div></div>
+        <button class="btn" style="padding:7px 12px" id="redClockPlay">Show</button>
+        <label class="sw"><input type="checkbox" id="redClock"><span></span></label></div>
+      <div class="row" id="sleepAnimRow"><div class="grow"><div class="name">Sleep animation</div><div class="desc">Cat, robot, night sky, moon and standby light, 2 min each, dimmed. Also after a long press on NEXT.</div></div>
         <button class="btn" style="padding:7px 12px" id="sleepPlay">Play</button>
-        <select id="sleepAnim" aria-label="Sleep animation"><option value="off">Off</option><option value="10">10 min</option><option value="30">30 min</option><option value="night">All night</option><option value="clock">Red clock</option></select></div>
+        <select id="sleepAnim" aria-label="Sleep animation"><option value="off">Off</option><option value="10">10 min</option><option value="30">30 min</option><option value="night">All night</option></select></div>
       <div class="slider" id="sleepBrightBox"><div class="top"><span>Brightness while asleep</span><span class="val" id="sleepBrightVal"></span></div><input type="range" id="sleepBright" min="1" max="50"></div>
       <div class="row"><div class="grow"><div class="name">24-hour clock</div></div><label class="sw"><input type="checkbox" id="clock24"><span></span></label></div>
       <div class="row"><div class="grow"><div class="name">Start-up QR code</div><div class="desc">Show the address of this page for 20 s after the display starts</div></div>
@@ -415,6 +418,7 @@ function renderScreens() {
 }
 
 /* ---------- display ---------- */
+let lastAnim = "10";                                     // the animation to go back to when the red clock is switched off
 function renderDisplay() {
   const d = S.display;
   $("#bright").value = d.brightness; $("#brightVal").textContent = d.brightness + " %";
@@ -422,7 +426,11 @@ function renderDisplay() {
   $("#sleepAt").value = d.sleep_at; $("#wakeAt").value = d.wake_at;
   $("#clock24").checked = d.clock_24h; $("#bootInfo").checked = d.boot_info;
   $("#bootAnim").checked = d.boot_animation; $("#announce").checked = d.announce_screens;
-  $("#sleepAnim").value = d.sleep_animation; $("#sleepBrightBox").style.display = d.sleep_animation === "off" ? "none" : "";
+  const red = d.sleep_animation === "clock";
+  $("#redClock").checked = red; $("#redClockPlay").style.display = red ? "" : "none";
+  $("#sleepAnimRow").style.display = red ? "none" : "";
+  if (!red) { $("#sleepAnim").value = d.sleep_animation; lastAnim = d.sleep_animation; }
+  $("#sleepBrightBox").style.display = d.sleep_animation === "off" ? "none" : "";
   $("#cpuAlarm").checked = d.cpu_alarm; $("#cpuAlarmC").value = String(d.cpu_alarm_c);
   $("#sleepBright").value = d.sleep_brightness; $("#sleepBrightVal").textContent = d.sleep_brightness + " %";
 }
@@ -439,14 +447,15 @@ function wireDisplay() {
   $("#cpuAlarmC").onchange = e => save({display: {cpu_alarm_c: +e.target.value}});
   $("#cpuAlarmTest").onclick = () => { act("alarm_test"); toast("Showing the alarm for 10 s"); };
   $("#bootPlay").onclick = () => { act("boot"); toast("Playing the start-up"); };
-  $("#sleepAnim").onchange = e => {
-    const v = e.target.value;
-    save(v === "clock" ? {display: {sleep_animation: v, sleep_brightness: 1}} : {display: {sleep_animation: v}});   // as dim as it goes
+  $("#sleepAnim").onchange = e => { save({display: {sleep_animation: e.target.value}}); renderDisplay(); };
+  $("#redClock").onchange = e => {
+    save(e.target.checked ? {display: {sleep_animation: "clock", sleep_brightness: 1}}   // as dim as it goes
+                          : {display: {sleep_animation: lastAnim}});
     renderDisplay();
   };
+  $("#redClockPlay").onclick = () => { act("sleep_preview"); toast("Showing the red clock for 10 s"); };
   $("#sleepBright").oninput = e => { $("#sleepBrightVal").textContent = e.target.value + " %"; save({display: {sleep_brightness: +e.target.value}}, 250); };
-  $("#sleepPlay").onclick = () => { act("sleep_preview");
-    toast(S.display.sleep_animation === "clock" ? "Showing the red clock for 10 s" : "Playing the sleep animations, 5 s each"); };
+  $("#sleepPlay").onclick = () => { act("sleep_preview"); toast("Playing the sleep animations, 5 s each"); };
 }
 
 /* ---------- retro ---------- */
