@@ -2228,9 +2228,14 @@ class App:
                 self.data.kick.update({"quotes", "weather", "aqi"})
         elif name == "wifi_setup":
             return bool(self.wifi and self.wifi.request_setup())
+        elif name == "wifi_country":
+            return bool(self.wifi and self.wifi.set_country(arg))
         else:
             return False
         return True
+
+    def wifi_country(self):
+        return self.wifi.read_country() if self.wifi else None
 
     def preview_png(self):
         shown = self.last_img is not None and (not self.asleep or self.sleep_on)

@@ -7,7 +7,7 @@ Standard library only (no Flask): a threaded HTTP server with a small JSON API a
     GET  /api/status             live status only (polled every 2 s)
     GET  /api/screen.png         what the round screen shows right now
     POST /api/settings           partial settings JSON, merged and saved
-    POST /api/action             {"name": "next"|"prev"|"radar"|"toggle_sleep"|"show"|"sound_test"|"gauge_test"|"refresh"|"show_photo"|"retro"|"boot"|"alarm_test", "arg": ...}
+    POST /api/action             {"name": "next"|"prev"|"radar"|"toggle_sleep"|"show"|"sound_test"|"gauge_test"|"refresh"|"show_photo"|"retro"|"boot"|"alarm_test"|"wifi_setup"|"wifi_country", "arg": ...}
     GET  /api/photos             list of photos
     GET  /api/photos/thumb?name= 240 px JPEG thumbnail (cached in .thumbs/)
     POST /api/photos?name=       raw image bytes in the body (the page resizes to 1440 px before sending)
@@ -20,7 +20,7 @@ hotspot takes the code on the screen. Anything else redirects to /wifi, which ma
 
     GET  /wifi                   the setup page (wifi_ui.html)
     GET  /api/wifi               setup state and nearby networks
-    POST /api/wifi               {"ssid": ..., "password": ..., "country": "SA"}: try that network
+    POST /api/wifi               {"ssid": ..., "password": ...}: try that network
 """
 import base64
 import hmac
@@ -35,7 +35,7 @@ from urllib.parse import parse_qs, urlparse
 
 from PIL import Image, ImageOps
 
-from wifi_setup import HOTSPOT_IP
+from wifi_setup import COUNTRIES, HOTSPOT_IP
 
 HERE = Path(__file__).resolve().parent
 CAPTIVE_PORT = 80                               # phones check this port to find a sign-in page
@@ -147,7 +147,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(404, {"error": "not found"})
         try:
             a = self._json()
-            err = self.wifi.request_join(a.get("ssid"), a.get("password"), a.get("country"))
+            err = self.wifi.request_join(a.get("ssid"), a.get("password"))
         except (ValueError, AttributeError):
             err = "Could not read that."
         self._send(400 if err else 200, {"error": err} if err else {"ok": True})
@@ -166,7 +166,8 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/state":
                 return self._send(200, {"settings": self.app.settings.get(), "catalogue": self.app.settings.catalogue(),
                                         "status": self.app.status(), "location": self.app.cfg.get("location", {}),
-                                        "radar_default_nm": self.app.cfg["radar"]["radius_nm"]})
+                                        "radar_default_nm": self.app.cfg["radar"]["radius_nm"],
+                                        "wifi": {"country": self.app.wifi_country(), "countries": COUNTRIES}})
             if u.path == "/api/status":
                 return self._send(200, self.app.status())
             if u.path == "/api/screen.png":

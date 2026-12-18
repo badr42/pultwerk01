@@ -66,7 +66,7 @@ EOF
 sudo mkdir -p /etc/NetworkManager/dnsmasq-shared.d
 echo "address=/#/10.42.0.1" | sudo tee /etc/NetworkManager/dnsmasq-shared.d/pultwerk-captive.conf >/dev/null
 sudo rfkill unblock wifi || true
-# the setup page also sets the Wi-Fi country (the app checks it is two capital letters first)
+# the control page sets the Wi-Fi country (the app checks the code against its list first)
 RULE="$(mktemp)"
 : > "$RULE"
 if command -v raspi-config >/dev/null; then

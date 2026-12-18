@@ -20,10 +20,12 @@ A Pultwerk with no network to join sets itself up from a phone:
 
 1. It opens a hotspot called `Pultwerk-Setup` and shows a QR code. Scan it to join; the name and password are also on the screen.
 2. Most phones then open the setup page by themselves. If yours doesn't, the screen shows a second QR code to it (`http://10.42.0.1:8080/wifi`).
-3. Pick your network, your country and the password. The country sets which Wi-Fi channels the Pi may use; it is kept across restarts. Only 2.4 GHz networks work on the Zero 2 W.
+3. Pick your network and enter its password. Only 2.4 GHz networks work on the Zero 2 W.
 4. On success the screen shows the QR code to the control page for 3 minutes. Put your phone back on your usual Wi-Fi to use it. On failure the hotspot comes back and the page shows what went wrong.
 
 With no saved network the hotspot opens within seconds; holding both keys for 10 s opens it at once when there is no network. If a saved network can't be reached, it waits 3 minutes, then opens the hotspot and tries the saved network again every 5 minutes while nobody is using it, so a router restart sorts itself out. To change networks while connected: **More → Change Wi-Fi network** on the control page. The timings are under `[wifi]` in `config.toml`.
+
+The Wi-Fi country (which channels the radio may use) is under **More → Wi-Fi → Country** on the control page. It takes effect at once and is kept after a restart. Older installs need `bash install.sh` again before it can be changed.
 
 ### Making cards for new units
 

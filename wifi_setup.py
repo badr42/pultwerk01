@@ -6,7 +6,7 @@
 The Pi has one radio: it cannot scan or join while the hotspot is up, so the network list is read just
 before the hotspot starts, and known networks are retried by taking the hotspot down for a moment.
 Everything goes through nmcli (NetworkManager); install.sh allows this user to change networks, and to set the
-Wi-Fi country (which channels the radio may use) with raspi-config or iw.
+Wi-Fi country (which channels the radio may use, chosen on the control page) with raspi-config or iw.
 Times are monotonic because the clock jumps when the Pi first reaches a time server.
 """
 import re
@@ -22,7 +22,50 @@ CLIENT_CON_PREFIX = "wifi-"
 PASSWORD_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"       # nothing that reads like another on a small screen
 WIFI_TYPE = "802-11-wireless"
 PAGE_IDLE = 300                                            # seconds a visit to the page keeps the hotspot up
-COUNTRY_RE = re.compile(r"^[A-Z]{2}$")                     # ISO 3166-1 alpha-2; the page offers the list
+
+# Wi-Fi countries the control page offers (ISO 3166-1 alpha-2): the country decides which channels the radio may use
+COUNTRIES = [
+    ("AF", "Afghanistan"), ("AL", "Albania"), ("DZ", "Algeria"), ("AD", "Andorra"), ("AO", "Angola"),
+    ("AG", "Antigua and Barbuda"), ("AR", "Argentina"), ("AM", "Armenia"), ("AU", "Australia"), ("AT", "Austria"),
+    ("AZ", "Azerbaijan"), ("BS", "Bahamas"), ("BH", "Bahrain"), ("BD", "Bangladesh"), ("BB", "Barbados"),
+    ("BY", "Belarus"), ("BE", "Belgium"), ("BZ", "Belize"), ("BJ", "Benin"), ("BT", "Bhutan"), ("BO", "Bolivia"),
+    ("BA", "Bosnia and Herzegovina"), ("BW", "Botswana"), ("BR", "Brazil"), ("BN", "Brunei"), ("BG", "Bulgaria"),
+    ("BF", "Burkina Faso"), ("BI", "Burundi"), ("KH", "Cambodia"), ("CM", "Cameroon"), ("CA", "Canada"),
+    ("CV", "Cape Verde"), ("CF", "Central African Republic"), ("TD", "Chad"), ("CL", "Chile"), ("CN", "China"),
+    ("CO", "Colombia"), ("KM", "Comoros"), ("CG", "Congo"), ("CD", "Congo (DRC)"), ("CR", "Costa Rica"),
+    ("CI", "Côte d'Ivoire"), ("HR", "Croatia"), ("CU", "Cuba"), ("CY", "Cyprus"), ("CZ", "Czechia"),
+    ("DK", "Denmark"), ("DJ", "Djibouti"), ("DM", "Dominica"), ("DO", "Dominican Republic"), ("EC", "Ecuador"),
+    ("EG", "Egypt"), ("SV", "El Salvador"), ("GQ", "Equatorial Guinea"), ("ER", "Eritrea"), ("EE", "Estonia"),
+    ("SZ", "Eswatini"), ("ET", "Ethiopia"), ("FJ", "Fiji"), ("FI", "Finland"), ("FR", "France"), ("GA", "Gabon"),
+    ("GM", "Gambia"), ("GE", "Georgia"), ("DE", "Germany"), ("GH", "Ghana"), ("GR", "Greece"), ("GD", "Grenada"),
+    ("GT", "Guatemala"), ("GN", "Guinea"), ("GW", "Guinea-Bissau"), ("GY", "Guyana"), ("HT", "Haiti"),
+    ("HN", "Honduras"), ("HK", "Hong Kong"), ("HU", "Hungary"), ("IS", "Iceland"), ("IN", "India"),
+    ("ID", "Indonesia"), ("IR", "Iran"), ("IQ", "Iraq"), ("IE", "Ireland"), ("IL", "Israel"), ("IT", "Italy"),
+    ("JM", "Jamaica"), ("JP", "Japan"), ("JO", "Jordan"), ("KZ", "Kazakhstan"), ("KE", "Kenya"), ("KI", "Kiribati"),
+    ("KW", "Kuwait"), ("KG", "Kyrgyzstan"), ("LA", "Laos"), ("LV", "Latvia"), ("LB", "Lebanon"), ("LS", "Lesotho"),
+    ("LR", "Liberia"), ("LY", "Libya"), ("LI", "Liechtenstein"), ("LT", "Lithuania"), ("LU", "Luxembourg"),
+    ("MO", "Macao"), ("MG", "Madagascar"), ("MW", "Malawi"), ("MY", "Malaysia"), ("MV", "Maldives"), ("ML", "Mali"),
+    ("MT", "Malta"), ("MH", "Marshall Islands"), ("MR", "Mauritania"), ("MU", "Mauritius"), ("MX", "Mexico"),
+    ("FM", "Micronesia"), ("MD", "Moldova"), ("MC", "Monaco"), ("MN", "Mongolia"), ("ME", "Montenegro"),
+    ("MA", "Morocco"), ("MZ", "Mozambique"), ("MM", "Myanmar"), ("NA", "Namibia"), ("NR", "Nauru"), ("NP", "Nepal"),
+    ("NL", "Netherlands"), ("NZ", "New Zealand"), ("NI", "Nicaragua"), ("NE", "Niger"), ("NG", "Nigeria"),
+    ("KP", "North Korea"), ("MK", "North Macedonia"), ("NO", "Norway"), ("OM", "Oman"), ("PK", "Pakistan"),
+    ("PW", "Palau"), ("PS", "Palestine"), ("PA", "Panama"), ("PG", "Papua New Guinea"), ("PY", "Paraguay"),
+    ("PE", "Peru"), ("PH", "Philippines"), ("PL", "Poland"), ("PT", "Portugal"), ("PR", "Puerto Rico"),
+    ("QA", "Qatar"), ("RO", "Romania"), ("RU", "Russia"), ("RW", "Rwanda"), ("KN", "Saint Kitts and Nevis"),
+    ("LC", "Saint Lucia"), ("VC", "Saint Vincent and the Grenadines"), ("WS", "Samoa"), ("SM", "San Marino"),
+    ("ST", "São Tomé and Príncipe"), ("SA", "Saudi Arabia"), ("SN", "Senegal"), ("RS", "Serbia"),
+    ("SC", "Seychelles"), ("SL", "Sierra Leone"), ("SG", "Singapore"), ("SK", "Slovakia"), ("SI", "Slovenia"),
+    ("SB", "Solomon Islands"), ("SO", "Somalia"), ("ZA", "South Africa"), ("KR", "South Korea"),
+    ("SS", "South Sudan"), ("ES", "Spain"), ("LK", "Sri Lanka"), ("SD", "Sudan"), ("SR", "Suriname"),
+    ("SE", "Sweden"), ("CH", "Switzerland"), ("SY", "Syria"), ("TW", "Taiwan"), ("TJ", "Tajikistan"),
+    ("TZ", "Tanzania"), ("TH", "Thailand"), ("TL", "Timor-Leste"), ("TG", "Togo"), ("TO", "Tonga"),
+    ("TT", "Trinidad and Tobago"), ("TN", "Tunisia"), ("TR", "Türkiye"), ("TM", "Turkmenistan"), ("TV", "Tuvalu"),
+    ("UG", "Uganda"), ("UA", "Ukraine"), ("AE", "United Arab Emirates"), ("GB", "United Kingdom"),
+    ("US", "United States"), ("UY", "Uruguay"), ("UZ", "Uzbekistan"), ("VU", "Vanuatu"), ("VA", "Vatican City"),
+    ("VE", "Venezuela"), ("VN", "Vietnam"), ("YE", "Yemen"), ("ZM", "Zambia"), ("ZW", "Zimbabwe"),
+]
+COUNTRY_CODES = {c for c, _ in COUNTRIES}
 
 
 def split_terse(line):
@@ -60,7 +103,6 @@ class WifiSetup:
         self.lock = threading.Lock()
         self.wake = threading.Event()
         self.state = "idle"                                        # idle | starting | hotspot | joining
-        self.country = None                                        # Wi-Fi country, read before the hotspot starts
         self.error = None
         self.networks = []
         self.joining_ssid = None
@@ -145,9 +187,12 @@ class WifiSetup:
         return m.group(1) if m else None
 
     def set_country(self, code):
-        """Set and keep the Wi-Fi country: raspi-config writes it to the boot command line too."""
-        if not code or code == self.country:
-            return
+        """Set and keep the Wi-Fi country (raspi-config writes it to the boot command line too). True when set."""
+        code = str(code or "").strip().upper()
+        if code not in COUNTRY_CODES:
+            return False
+        if code == self.read_country():
+            return True
         tries = []
         if shutil.which("raspi-config"):
             tries.append(["sudo", "-n", shutil.which("raspi-config"), "nonint", "do_wifi_country", code])
@@ -161,15 +206,12 @@ class WifiSetup:
                 continue
             if r.returncode == 0:
                 print(f"[wifi] country set to {code}", flush=True)
-                with self.lock:
-                    self.country = code
-                time.sleep(1)                                      # the radio takes the new rules in a moment
-                return
+                return True
             print(f"[wifi] country {code}: {r.stderr.strip()}", flush=True)
+        return False
 
     # -- hotspot
     def start_hotspot(self):
-        self.country = self.read_country()
         self.scan()
         self.nm("radio", "wifi", "on")
         self.nm("connection", "delete", "id", HOTSPOT_CON)
@@ -211,13 +253,12 @@ class WifiSetup:
         return recent or self.has_client
 
     # -- joining
-    def join(self, ssid, password, country=None):
+    def join(self, ssid, password):
         with self.lock:
             self.state, self.joining_ssid, self.error = "joining", ssid, None
             known = next((n for n in self.networks if n["ssid"] == ssid), None)
         time.sleep(self.drop_delay)
         self.stop_hotspot()
-        self.set_country(country)                                  # with the hotspot down, so it is not dropped
         con = CLIENT_CON_PREFIX + ssid
         self.nm("connection", "delete", "id", con)
         args = ["connection", "add", "type", "wifi", "ifname", self.iface, "con-name", con, "ssid", ssid, "autoconnect", "yes"]
@@ -333,25 +374,22 @@ class WifiSetup:
             stage = "open"
         else:
             stage = "join"
-        return {"stage": stage, "ssid": ssid, "error": error, "networks": networks, "country": self.country}
+        return {"stage": stage, "ssid": ssid, "error": error, "networks": networks}
 
     def join_qr(self):
         return f"WIFI:T:WPA;S:{self.hotspot_ssid};P:{self.hotspot_password};;"
 
-    def request_join(self, ssid, password, country=None):
+    def request_join(self, ssid, password):
         """Called from the web server. Returns an error message, or None when the attempt will start."""
         ssid, password = str(ssid or ""), str(password or "")
-        country = str(country or "").strip().upper() or None
         if not 1 <= len(ssid.encode()) <= 32:
             return "Enter a network name."
         if password and not 8 <= len(password) <= 63:
             return "Wi-Fi passwords are 8 to 63 characters."
-        if country and not COUNTRY_RE.match(country):
-            return "Pick a country from the list."
         with self.lock:
             if self.state != "hotspot":
                 return "Busy, try again in a moment."
-            self.state, self.joining_ssid, self.pending = "joining", ssid, (ssid, password, country)
+            self.state, self.joining_ssid, self.pending = "joining", ssid, (ssid, password)
         self.wake.set()
         return None
 

@@ -269,7 +269,9 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:30px 0 calc(4
     </section>
     <section style="padding-top:22px">
       <h2>Wi-Fi</h2>
-      <p class="hint">Moved the display or changed your Wi-Fi? This disconnects it and shows a setup code on its screen. Left unused, it goes back to the saved network within about 5 minutes.</p>
+      <div class="card"><div class="row"><div class="grow"><div class="name">Country</div><div class="desc">Sets which Wi-Fi channels the display may use</div></div>
+        <select id="wifiCountry" aria-label="Wi-Fi country" style="max-width:150px"><option value="">Not set</option></select></div></div>
+      <p class="hint" style="margin-top:12px">Moved the display or changed your Wi-Fi? This disconnects it and shows a setup code on its screen. Left unused, it goes back to the saved network within about 5 minutes.</p>
       <div class="btns"><button class="btn" id="wifiSetup">Change Wi-Fi network</button></div>
     </section>
   </section>
@@ -291,7 +293,7 @@ const h = (tag, attrs = {}, ...kids) => {
   for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : document.createTextNode(k));
   return e;
 };
-let S, CAT, ST = {}, LOC = {}, RADAR_NM = 20;
+let S, CAT, ST = {}, LOC = {}, RADAR_NM = 20, WIFI = {};
 const RANGES = [5, 10, 15, 20, 30, 40, 50, 75, 100];
 const STEPS = [3, 5, 8, 10, 12, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600];
 const ZONES = ["Asia/Riyadh","Asia/Dubai","Asia/Kuwait","Asia/Qatar","Asia/Bahrain","Africa/Cairo","Asia/Amman","Europe/Istanbul",
@@ -640,7 +642,7 @@ function renderAll() { renderScreens(); renderDisplay(); renderGauge(); renderRa
 async function start() {
   try {
     const st = await api("/api/state");
-    S = st.settings; CAT = st.catalogue; ST = st.status; LOC = st.location || {}; RADAR_NM = st.radar_default_nm || 20;
+    S = st.settings; CAT = st.catalogue; ST = st.status; LOC = st.location || {}; RADAR_NM = st.radar_default_nm || 20; WIFI = st.wifi || {};
   } catch (e) { $("#now").textContent = "Display not reachable: " + e.message; return; }
   renderAll(); wireDisplay(); wireRadar(); wireRetro(); wireSound();
   document.querySelectorAll("[data-act]").forEach(b => b.onclick = () => act(b.dataset.act));
@@ -652,6 +654,17 @@ async function start() {
   $("#cdLabel").onchange = e => save({countdown: {label: e.target.value.toUpperCase()}}, 0);
   $("#cdDate").onchange = e => e.target.value && save({countdown: {date: e.target.value}}, 0);
   $("#refresh").onclick = () => { act("refresh"); toast("Fetching…"); };
+  const wc = $("#wifiCountry");
+  for (const [code, name] of WIFI.countries || []) wc.add(new Option(name, code));
+  wc.value = WIFI.country || "";
+  wc.onchange = async e => {
+    const code = e.target.value;
+    if (!code) { wc.value = WIFI.country || ""; return; }
+    wc.disabled = true;
+    try { await post("/api/action", {name: "wifi_country", arg: code}); WIFI.country = code; toast("Saved"); }
+    catch (err) { wc.value = WIFI.country || ""; toast("Could not set the country. Run install.sh again on the Pi.", true); }
+    wc.disabled = false;
+  };
   $("#wifiSetup").onclick = () => {
     if (confirm("Disconnect the display from Wi-Fi and show a setup code on its screen?")) act("wifi_setup");
   };
