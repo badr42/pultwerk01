@@ -40,7 +40,7 @@ SCREENS = [
     {"id": "system",     "group": "System",        "name": "System",          "desc": "QR code to this page, address, CPU temperature"},
 ]
 
-SLEEP_ANIMATION_TIMES = ("off", "10", "30", "night")
+SLEEP_ANIMATION_TIMES = ("off", "10", "30", "night", "clock")   # clock: the time in red all night
 
 # The retro animation screen picks one of these at random (retro.py draws them).
 RETRO_ANIMATIONS = [
@@ -125,7 +125,7 @@ DEFAULTS = {
         "announce_screens": True,  # the hour, a prayer or a price move also brings up its screen for a while
         "cpu_alarm": True,         # a warning screen (and siren) when the CPU gets too hot
         "cpu_alarm_c": 80,         # at this temperature; the Pi itself slows down from 80 °C
-        "sleep_animation": "10",   # while asleep: "off", "10" or "30" minutes of sleepy pixel art, or "night"
+        "sleep_animation": "10",   # while asleep: "off", "10" or "30" minutes of sleepy pixel art, "night", or "clock" (red)
         "sleep_brightness": 8,     # backlight % meanwhile
     },
     "gauge": {

@@ -861,6 +861,15 @@ def slide_wifi(app, now=None, arg=None):
     return c.image()
 
 
+def night_clock(app, now, arg=None):
+    """All night while asleep: the time in deep red on black, with the backlight at the sleep level."""
+    c = Canvas()
+    t = now.strftime("%H:%M") if app.st["display"].get("clock_24h", True) else now.strftime("%I:%M").lstrip("0")
+    c.text(180, 170, t, "Light", 112, NIGHT_RED)
+    c.text(180, 250, now.strftime("%a %-d %b").upper(), "Light", 14, NIGHT_RED_DIM, track=4)
+    return c.image()
+
+
 def slide_system(app, now, arg=None):
     """Where to find the control page: a QR code to scan with the phone, the address, a few vitals."""
     c = Canvas()
@@ -1285,6 +1294,8 @@ ALARM_SNOOZE_S = 600                   # a key hides the alarm this long (unless
 ALARM_CLEAR_C = 5                      # the alarm ends this far under the limit
 GAMES = {"orbit": orbit.Orbit, "needle": needle.Needle}   # screen id -> game; each is its own screen
 SLEEP_PREVIEW_S = 5                    # and this long each in the preview from the page
+NIGHT_RED = (200, 0, 0)                # the red clock at night: deep red only, so little light and no blue
+NIGHT_RED_DIM = (90, 0, 0)
 RADIO_FPS = 8                          # the radio screen's level band moves at this rate
 RADIO_RESUME_S = 600                   # after a restart (an update) within this long, the radio plays on
 
@@ -1714,6 +1725,7 @@ class App:
         self.anim, self.anim_key, self.anim_id, self.anim_t0 = None, None, None, 0.0
         self.sleep_on, self.sleep_t0, self.sleep_until, self.sleep_first = False, 0.0, 0.0, 0
         self.sleep_anim, self.sleep_key, self.sleep_kt, self.sleep_name = None, None, 0.0, None
+        self.sleep_clock = False                                 # the red clock instead of the animations
         self.retro_on_wake = False
         self.games = {gid: cls(best=self.load_best(gid)) for gid, cls in GAMES.items()}   # each demos until B
         self.game_id = "orbit"                                   # the game on screen, or the last one shown
@@ -1883,6 +1895,8 @@ class App:
         tk = self.takeover
         if tk["kind"] == "retro":
             return self.retro_frame(("takeover", tk["t0"]), tk["arg"])
+        if tk["kind"] == "nightclock":
+            return night_clock(self, now)
         if tk["kind"] == "sleep":                                # preview from the page: each one for a few seconds
             if tk.get("first") is None:
                 tk["first"], self.sleep_first, self.sleep_key = True, 0, None
@@ -1944,8 +1958,9 @@ class App:
             self.sleep_on = False
             self.screen.on(False)
             return
+        self.sleep_clock = mode == "clock"
         self.sleep_on, self.sleep_t0 = True, time.monotonic()
-        self.sleep_until = math.inf if mode == "night" else self.sleep_t0 + int(mode) * 60
+        self.sleep_until = math.inf if mode in ("night", "clock") else self.sleep_t0 + int(mode) * 60
         self.sleep_first = random.randrange(len(retro.SLEEP))   # a different one first each night
         self.sleep_key = None
         self.screen.set_level(self.st["display"].get("sleep_brightness", 8))
@@ -1964,6 +1979,18 @@ class App:
         if time.monotonic() > self.sleep_until:
             self.sleep_on = False
             self.screen.on(False)
+            return
+        if self.sleep_clock:
+            self.sleep_name = "Red clock"
+            try:
+                im = night_clock(self, datetime.now(self.tz))
+            except Exception as e:                               # never keep the screen lit on an error
+                print(f"[sleep] {e!r}", flush=True)
+                self.sleep_on = False
+                self.screen.on(False)
+                return
+            if zlib.crc32(im.tobytes()) != self.last_crc:        # once a minute; the panel need not be rewritten
+                self.push(im)
             return
         key = self.sleep_key
         try:
@@ -2363,7 +2390,10 @@ class App:
         if ev == "sleep_preview":
             self.set_radar(False)
             self.end_takeover()
-            self.show_for("sleep", None, SLEEP_PREVIEW_S * len(retro.SLEEP))
+            if self.st["display"].get("sleep_animation") == "clock":
+                self.show_for("nightclock", None, 10)
+            else:
+                self.show_for("sleep", None, SLEEP_PREVIEW_S * len(retro.SLEEP))
             return True
         if ev == "boot":
             self.end_takeover()

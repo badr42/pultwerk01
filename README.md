@@ -79,7 +79,7 @@ Then open the control page on your phone (same Wi-Fi): the address is printed by
 |---|---|
 | Top | Live picture of the round screen, Prev / Next / Radar / Sleep |
 | Screens | Switch each screen on or off, change the order (arrows), set how long each stays; tap a name to show it now |
-| Display | Brightness (one level all day); night sleep times (03:00 to 09:00 unless changed); sleep animation (off, 10 or 30 min, all night) and its brightness; 24-hour clock; start-up QR code; retro start-up (with a Play button); announcements that show their screen; CPU temperature alarm (limit, Test button) |
+| Display | Brightness (one level all day); night sleep times (03:00 to 09:00 unless changed); sleep animation (off, 10 or 30 min, all night, or Red clock: the time in deep red all night at 1 %) and its brightness; 24-hour clock; start-up QR code; retro start-up (with a Play button); announcements that show their screen; CPU temperature alarm (limit, Test button) |
 | Gauge | Dial light on/off; what the needle shows (16 choices); sweep test |
 | Radar | Centre it on home or any spot (latitude, longitude), and set the range from 5 to 100 nm |
 | Retro | Which animations the Retro screen may pick (each with a Play button), CRT look on or off |
