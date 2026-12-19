@@ -36,7 +36,7 @@ chmod 755 "$DEST/update.sh"
 echo "== packages"
 sudo apt-get update -qq
 sudo apt-get install -y python3-gpiozero python3-lgpio python3-spidev python3-numpy python3-pil \
-  python3-qrcode libraqm0 alsa-utils ffmpeg curl network-manager dnsmasq-base
+  python3-qrcode libraqm0 alsa-utils ffmpeg curl network-manager dnsmasq-base iw
 [ -x "$HOME/.venvs/display/bin/python" ] || python3 -m venv --system-site-packages "$HOME/.venvs/display"
 "$HOME/.venvs/display/bin/pip" install -q -r "$SRC/requirements.txt"
 
@@ -66,6 +66,16 @@ EOF
 sudo mkdir -p /etc/NetworkManager/dnsmasq-shared.d
 echo "address=/#/10.42.0.1" | sudo tee /etc/NetworkManager/dnsmasq-shared.d/pultwerk-captive.conf >/dev/null
 sudo rfkill unblock wifi || true
+# the control page sets the Wi-Fi country (the app checks the code against its list first)
+RULE="$(mktemp)"
+: > "$RULE"
+if command -v raspi-config >/dev/null; then
+  echo "$USER ALL=(root) NOPASSWD: $(command -v raspi-config) nonint do_wifi_country *" >> "$RULE"
+fi
+echo "$USER ALL=(root) NOPASSWD: $(command -v iw) reg set *" >> "$RULE"
+sudo visudo -cqf "$RULE"
+sudo install -m 440 -o root -g root "$RULE" /etc/sudoers.d/pultwerk-wifi
+rm -f "$RULE"
 
 echo "== service"
 sudo cp "$SRC/desk-display.service" "/etc/systemd/system/desk-display@.service"

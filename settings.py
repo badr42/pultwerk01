@@ -40,7 +40,7 @@ SCREENS = [
     {"id": "system",     "group": "System",        "name": "System",          "desc": "QR code to this page, address, CPU temperature"},
 ]
 
-SLEEP_ANIMATION_TIMES = ("off", "10", "30", "night")
+SLEEP_ANIMATION_TIMES = ("off", "10", "30", "night", "clock")   # clock: the time in red all night
 
 # The retro animation screen picks one of these at random (retro.py draws them).
 RETRO_ANIMATIONS = [
@@ -125,7 +125,7 @@ DEFAULTS = {
         "announce_screens": True,  # the hour, a prayer or a price move also brings up its screen for a while
         "cpu_alarm": True,         # a warning screen (and siren) when the CPU gets too hot
         "cpu_alarm_c": 80,         # at this temperature; the Pi itself slows down from 80 °C
-        "sleep_animation": "10",   # while asleep: "off", "10" or "30" minutes of sleepy pixel art, or "night"
+        "sleep_animation": "10",   # while asleep: "off", "10" or "30" minutes of sleepy pixel art, "night", or "clock" (red)
         "sleep_brightness": 8,     # backlight % meanwhile
     },
     "gauge": {
@@ -160,8 +160,15 @@ DEFAULTS = {
         "volume": 70,              # 1-100, reached over 30 s; mute and quiet hours do not silence a wake-up alarm
         "snooze_min": 9,
     },
+    "location": {                  # where the display is; country "" = [location] in config.toml
+        "country": "",             # ISO code, e.g. "SA"; also sets the prayer method and the Wi-Fi country
+        "name": "",
+        "lat": None,
+        "lon": None,
+        "timezone": "",
+    },
     "radar": {
-        "home": True,              # centre on [location] in config.toml
+        "home": True,              # centre on the location
         "lat": None,               # otherwise here
         "lon": None,
         "radius_nm": None,         # None = [radar] radius_nm in config.toml
@@ -306,6 +313,15 @@ class Settings:
                                     for a in wk.get("alarms") or [] if isinstance(a, dict)][:8],
                          "volume": _num(wk.get("volume"), 70, 1, 100, int),
                          "snooze_min": _num(wk.get("snooze_min"), 9, 1, 30, int)}
+            lo = d.get("location") or {}
+            country = str(lo.get("country") or "").strip().upper()
+            lat, lon = _num(lo.get("lat"), None, -90, 90), _num(lo.get("lon"), None, -180, 180)
+            tz = str(lo.get("timezone") or "")
+            if re.match(r"^[A-Z]{2}$", country) and lat is not None and lon is not None and _tz(tz) == tz:
+                d["location"] = {"country": country, "name": " ".join(str(lo.get("name") or "").split())[:40],
+                                 "lat": round(lat, 4), "lon": round(lon, 4), "timezone": tz}
+            else:
+                d["location"] = copy.deepcopy(DEFAULTS["location"])
             r = d.get("radar") or {}
             lat, lon = _num(r.get("lat"), None, -90, 90), _num(r.get("lon"), None, -180, 180)
             d["radar"] = {"home": bool(r.get("home", True)) or lat is None or lon is None, "lat": lat, "lon": lon,

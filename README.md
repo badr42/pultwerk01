@@ -23,7 +23,9 @@ A Pultwerk with no network to join sets itself up from a phone:
 3. Pick your network and enter its password. Only 2.4 GHz networks work on the Zero 2 W.
 4. On success the screen shows the QR code to the control page for 3 minutes. Put your phone back on your usual Wi-Fi to use it. On failure the hotspot comes back and the page shows what went wrong.
 
-With no saved network the hotspot opens within seconds. If a saved network can't be reached, it waits 3 minutes, then opens the hotspot and tries the saved network again every 5 minutes while nobody is using it, so a router restart sorts itself out. To change networks while connected: **More → Change Wi-Fi network** on the control page. The timings are under `[wifi]` in `config.toml`.
+With no saved network the hotspot opens within seconds; holding both keys for 10 s opens it at once when there is no network. If a saved network can't be reached, it waits 3 minutes, then opens the hotspot and tries the saved network again every 5 minutes while nobody is using it, so a router restart sorts itself out. To change networks while connected: **More → Change Wi-Fi network** on the control page. The timings are under `[wifi]` in `config.toml`.
+
+Taking it to another country: set the place under **More → Location** on the control page; the Wi-Fi country follows it.
 
 ### Making cards for new units
 
@@ -78,7 +80,7 @@ Then open the control page on your phone (same Wi-Fi): the address is printed by
 | Top | Live picture of the round screen, Prev / Next / Radar / Sleep |
 | Screens | Switch each screen on or off, change the order (arrows), set how long each stays; tap a name to show it now |
 | Alarm | Up to 8 wake-up alarms: time, days (none = once), label, tone or radio; alarm volume, snooze length, Test, and Snooze / Stop while one rings |
-| Display | Brightness (one level all day); night sleep times (03:00 to 09:00 unless changed); sleep animation (off, 10 or 30 min, all night) and its brightness; 24-hour clock; start-up QR code; retro start-up (with a Play button); announcements that show their screen; CPU temperature alarm (limit, Test button) |
+| Display | Brightness (one level all day); night sleep times (03:00 to 09:00 unless changed); Red clock at night (the time in deep red all night at 1 %, instead of going dark); sleep animation (off, 10 or 30 min, all night) and its brightness; 24-hour clock; start-up QR code; retro start-up (with a Play button); announcements that show their screen; CPU temperature alarm (limit, Test button) |
 | Gauge | Dial light on/off; what the needle shows (16 choices); sweep test |
 | Radar | Centre it on home or any spot (latitude, longitude), and set the range from 5 to 100 nm |
 | Retro | Which animations the Retro screen may pick (each with a Play button), CRT look on or off |
@@ -86,7 +88,7 @@ Then open the control page on your phone (same Wi-Fi): the address is printed by
 | Radio | Play / stop, previous and next station, the radio's own volume; up to 8 favourite stations (tap to play, reorder, remove); search the radio-browser.info directory (Try plays one without adding it); add any stream address |
 | Tickers | Up to 8 symbols with labels, in order; one slide each. Tadawul codes end in `.SR` (2222.SR Aramco, 1120.SR Al Rajhi, 7010.SR STC); also BTC-USD, GC=F (gold), EURSAR=X |
 | Photos | Upload from the phone (resized to 1440 px on the phone first), delete, tap one to show it now |
-| More | Three world clocks, the countdown, location (set in config.toml), refresh data now |
+| More | Three world clocks, the countdown, location (country and city: the clock, prayer times and method, weather and radar follow it; any town can be searched), refresh data now |
 
 Every change saves at once and shows on the screen within a second. To lock the page, set `password = "..."` under `[web]` in `config.toml` and restart.
 
@@ -118,6 +120,7 @@ Hijri dates and occasions use the Umm al-Qura calendar from aladhan.com (an offl
 - **B (RADAR)**: radar on/off (on release, or after holding it 1.5 s)
 - **A and B together for 3 s**: a retro animation, also from sleep; again for another one
 - **Wake-up alarm ringing**: press a key = snooze · hold one 1.5 s = stop · while snoozed, hold A = stop
+- **A and B together for 10 s**: how to connect: on Wi-Fi, the QR code to the control page for a minute (A closes it); with no network, the Wi-Fi setup hotspot
 - **CPU alarm showing**: any key snoozes it for 10 minutes
 - **On the Orbit screen**: B starts a game; while playing, A and B steer (both for 3 s quits)
 - **On the Radio screen**: B plays or stops the radio; hold B for the next favourite
@@ -149,4 +152,4 @@ Stop the service first for the hardware tests: `sudo systemctl stop desk-display
 
 ## Files
 
-`desk_display.py` display, gauge, sound, keys · `settings.py` everything the page can change (saved in `settings.json`) · `web.py` + `web_ui.html` the control page (standard library only) · `wifi_setup.py` + `wifi_ui.html` Wi-Fi setup hotspot · `retro.py` the start-up sequence and retro animations · `radio.py` internet radio (ffmpeg decodes, `Sound` mixes it under the tones) · `wake.py` when the wake-up alarms are due · `orbit.py` and `needle.py` the games · `prepare-image.sh` readies a master card · `config.example.toml` template for the Pi's `config.toml` (hardware and location) · `update.sh`, `desk-update.service`, `desk-update.timer` automatic updates · `fonts/` Inter and Noto Kufi Arabic (both SIL Open Font License).
+`desk_display.py` display, gauge, sound, keys · `settings.py` everything the page can change (saved in `settings.json`) · `web.py` + `web_ui.html` the control page (standard library only) · `wifi_setup.py` + `wifi_ui.html` Wi-Fi setup hotspot · `places.py` countries, cities and town search for the location · `retro.py` the start-up sequence and retro animations · `radio.py` internet radio (ffmpeg decodes, `Sound` mixes it under the tones) · `wake.py` when the wake-up alarms are due · `orbit.py` and `needle.py` the games · `prepare-image.sh` readies a master card · `config.example.toml` template for the Pi's `config.toml` (hardware and location) · `update.sh`, `desk-update.service`, `desk-update.timer` automatic updates · `fonts/` Inter and Noto Kufi Arabic (both SIL Open Font License).

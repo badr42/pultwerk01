@@ -36,6 +36,7 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps, 
 
 import needle
 import orbit
+import places
 import radio
 import retro
 import wake
@@ -376,12 +377,23 @@ class Data:
         self.hijri = {}                                  # iso date -> dict
         self.occ, self.occ_cache = {}, (None, [])        # (hm, hd, hy) -> Gregorian date from Umm al-Qura; per-day list
         self.kick = set()                                # jobs to run now (e.g. tickers changed on the web page)
+        self.gen = 0                                     # bumps when the location changes: older answers are dropped
         self.planes, self.trails = {}, {}
         self.planes_ok = False
         self.new_plane = threading.Event()               # set when an aircraft enters the inner ring
         self.radar_on = threading.Event()
         self.stop = threading.Event()
         self.area = radar_area(cfg, settings.get())     # (lat, lon, radius_nm) the radar covers
+
+    def moved(self, tz):
+        """The display is somewhere else now: forget what was fetched for the old place and fetch it again."""
+        with self.lock:
+            self.gen += 1
+            self.tz = tz
+            self.weather = self.aqi = None
+            self.prayer.clear()
+            self.hijri.clear()
+            self.kick.update({"weather", "aqi", "prayer"})
 
     def set_area(self, area):
         """Move or resize the radar: aircraft and trails from the old area are dropped, the new one is fetched now."""
@@ -443,6 +455,7 @@ class Data:
             for job in list(next_run):
                 if now < next_run[job]:
                     continue
+                gen = self.gen
                 try:
                     if job == "quotes":
                         for t in self.settings.get()["tickers"]:
@@ -457,12 +470,14 @@ class Data:
                     elif job == "weather":
                         w = fetch_weather(loc["lat"], loc["lon"])
                         with self.lock:
-                            self.weather = w
+                            if gen == self.gen:
+                                self.weather = w
                         next_run[job] = now + 900
                     elif job == "aqi":
                         a = fetch_aqi(loc["lat"], loc["lon"])
                         with self.lock:
-                            self.aqi = a
+                            if gen == self.gen:
+                                self.aqi = a
                         next_run[job] = now + 1800
                     elif job == "prayer":
                         today = datetime.now(self.tz).date()
@@ -470,6 +485,8 @@ class Data:
                             if d.isoformat() not in self.prayer:
                                 p, h = fetch_prayer(d, cfg, self.tz)
                                 with self.lock:
+                                    if gen != self.gen:
+                                        break
                                     self.prayer[d.isoformat()] = p
                                     if h:
                                         self.hijri[d.isoformat()] = h
@@ -813,11 +830,18 @@ def draw_qr(c, app, text):
     return True
 
 
+CONNECT_SCREEN_S = 60                                    # both keys held 10 s while online: the control page QR
+
+
 def slide_wifi(app, now=None, arg=None):
     """Wi-Fi setup: join the hotspot, then open the page, then wait while it tries the network."""
     c = Canvas()
     w = app.wifi
     v = w.view()
+    if v["stage"] == "starting":
+        c.text(180, 150, "WI-FI SETUP", "Light", 14, DIM, track=4)
+        c.text(180, 190, "OPENING", "Light", 22, FG)
+        return c.image()
     if v["stage"] == "joining":
         c.text(180, 150, "CONNECTING", "Light", 14, DIM, track=4)
         c.text(180, 190, (v["ssid"] or "SAVED WI-FI")[:22], "Light", 22, FG)
@@ -835,6 +859,15 @@ def slide_wifi(app, now=None, arg=None):
     c.text(180, 270, f"PASSWORD  {w.hotspot_password}", "Light", 13, DIM, track=1)
     if v["error"]:
         c.text(180, 298, "COULD NOT JOIN, TRY AGAIN", "Regular", 10, DOWN, track=1.5)
+    return c.image()
+
+
+def night_clock(app, now, arg=None):
+    """All night while asleep: the time in deep red on black, with the backlight at the sleep level."""
+    c = Canvas()
+    t = now.strftime("%H:%M") if app.st["display"].get("clock_24h", True) else now.strftime("%I:%M").lstrip("0")
+    c.text(180, 170, t, "Light", 112, NIGHT_RED)
+    c.text(180, 250, now.strftime("%a %-d %b").upper(), "Light", 14, NIGHT_RED_DIM, track=4)
     return c.image()
 
 
@@ -1262,6 +1295,8 @@ ALARM_SNOOZE_S = 600                   # a key hides the alarm this long (unless
 ALARM_CLEAR_C = 5                      # the alarm ends this far under the limit
 GAMES = {"orbit": orbit.Orbit, "needle": needle.Needle}   # screen id -> game; each is its own screen
 SLEEP_PREVIEW_S = 5                    # and this long each in the preview from the page
+NIGHT_RED = (200, 0, 0)                # the red clock at night: deep red only, so little light and no blue
+NIGHT_RED_DIM = (90, 0, 0)
 RADIO_FPS = 8                          # the radio screen's level band moves at this rate
 WAKE_RING_S = 900                      # a wake-up alarm nobody answers stops after this
 WAKE_LATE_S = 600                      # an alarm missed by a restart still rings within this long
@@ -1604,7 +1639,8 @@ def setup_buttons(cfg, events):
     a = Button(b["cycle"], pull_up=True, bounce_time=0.03, hold_time=b.get("long_press_seconds", 1.5))
     r = Button(b["radar"], pull_up=True, bounce_time=0.03, hold_time=b.get("long_press_seconds", 1.5))
     both_s = b.get("both_seconds", 3)
-    st = {"held": False, "b_held": False, "both": False, "timer": None}   # both: the keys were down together; no single action
+    setup_s = b.get("setup_seconds", 10)                       # keep holding both: the Wi-Fi setup screen
+    st = {"held": False, "b_held": False, "both": False, "timers": []}   # both: the keys were down together; no single action
     lock = threading.Lock()
 
     def both_down():
@@ -1612,16 +1648,20 @@ def setup_buttons(cfg, events):
             if st["both"]:
                 return
             st["both"] = True
-            st["timer"] = threading.Timer(both_s, lambda: a.is_pressed and r.is_pressed and events.put("AB_long"))
-            st["timer"].daemon = True
-            st["timer"].start()
+            st["timers"] = []
+            for secs, ev in ((both_s, "AB_long"), (setup_s, "AB_setup")):
+                if secs and secs > 0:
+                    t = threading.Timer(secs, lambda ev=ev: a.is_pressed and r.is_pressed and events.put(ev))
+                    t.daemon = True
+                    t.start()
+                    st["timers"].append(t)
 
     def released():
         with lock:
             if st["both"] and not a.is_pressed and not r.is_pressed:
                 st["both"] = False
-                if st["timer"]:
-                    st["timer"].cancel()
+                for t in st["timers"]:
+                    t.cancel()
 
     def a_pressed():
         events.put(f"A_down@{time.monotonic():.4f}")                                    # raw key state, for the game
@@ -1668,9 +1708,12 @@ def setup_buttons(cfg, events):
 class App:
     def __init__(self, cfg, settings, screen, events, gauge=None, sound=None):
         self.cfg, self.settings, self.screen, self.events = cfg, settings, screen, events
-        self.tz = ZoneInfo(cfg["location"]["timezone"])
+        self.home = dict(cfg["location"]), cfg["prayer"]["method"]   # config.toml, when the page sets no location
+        self.wifi = None                                         # WifiSetup: the hotspot takes over the screen
         self.st = settings.get()
         self.st_version = settings.version
+        self.apply_location()
+        self.tz = ZoneInfo(cfg["location"]["timezone"])
         self.data = Data(cfg, settings, self.tz)
         self.photos = Photos(cfg)
         self.gauge = gauge or NullGauge()
@@ -1686,7 +1729,6 @@ class App:
         self.ip, self.ip_t, self.qr = None, 0.0, (None, None)
         self.offline = False                                     # demo mode: no network fetches
         self.boot_until = 0.0                                    # System screen (QR to the web page) after start-up
-        self.wifi = None                                         # WifiSetup: the hotspot takes over the screen
         self.joined_until = 0.0                                  # monotonic: keep the QR up after joining a network
         self.boot_seq, self.boot_t0 = None, 0.0                  # retro.BootSequence while it plays
         self.takeover = None                                     # a screen shown for a while outside the rotation
@@ -1695,6 +1737,7 @@ class App:
         self.anim, self.anim_key, self.anim_id, self.anim_t0 = None, None, None, 0.0
         self.sleep_on, self.sleep_t0, self.sleep_until, self.sleep_first = False, 0.0, 0.0, 0
         self.sleep_anim, self.sleep_key, self.sleep_kt, self.sleep_name = None, None, 0.0, None
+        self.sleep_clock = False                                 # the red clock instead of the animations
         self.retro_on_wake = False
         self.games = {gid: cls(best=self.load_best(gid)) for gid, cls in GAMES.items()}   # each demos until B
         self.game_id = "orbit"                                   # the game on screen, or the last one shown
@@ -1739,6 +1782,9 @@ class App:
         if [t["symbol"] for t in self.st["tickers"]] != old_tickers:
             with self.data.lock:
                 self.data.kick.add("quotes")                     # fetch new tickers now, not in a minute
+        if self.apply_location():
+            self.tz = ZoneInfo(self.cfg["location"]["timezone"])
+            self.data.moved(self.tz)
         self.rebuild_slides()
         self.data.set_area(radar_area(self.cfg, self.st))
         self.brightness = self.st["display"]["brightness"]
@@ -1748,6 +1794,27 @@ class App:
         self.gauge.backlight(self.st["gauge"]["backlight"] and not self.asleep)
         self.gauge_t = 0                                         # re-evaluate the needle now
         self.last_crc = None
+
+    def apply_location(self):
+        """Use the location from the page, or config.toml's. True when it changed. cfg["location"] is changed in
+        place, because the data thread holds on to it."""
+        lo = self.st.get("location") or {}
+        if lo.get("country"):
+            loc = {"name": lo["name"] or places.country_name(lo["country"]), "lat": lo["lat"], "lon": lo["lon"],
+                   "timezone": lo["timezone"], "country": lo["country"]}
+            method = places.prayer_method(lo["country"])
+        else:
+            loc, method = dict(self.home[0]), self.home[1]
+        if loc == self.cfg["location"] and method == self.cfg["prayer"]["method"]:
+            return False
+        self.cfg["location"].clear()
+        self.cfg["location"].update(loc)
+        self.cfg["prayer"]["method"] = method
+        print(f"[location] {loc.get('name')} ({loc['lat']}, {loc['lon']}, {loc['timezone']}), prayer method {method}",
+              flush=True)
+        if self.wifi and loc.get("country"):                     # the Wi-Fi rules of where it is now
+            threading.Thread(target=self.wifi.set_country, args=(loc["country"],), daemon=True).start()
+        return True
 
     def set_brightness(self, pct):
         self.brightness = pct
@@ -1845,6 +1912,8 @@ class App:
         tk = self.takeover
         if tk["kind"] == "retro":
             return self.retro_frame(("takeover", tk["t0"]), tk["arg"])
+        if tk["kind"] == "nightclock":
+            return night_clock(self, now)
         if tk["kind"] == "sleep":                                # preview from the page: each one for a few seconds
             if tk.get("first") is None:
                 tk["first"], self.sleep_first, self.sleep_key = True, 0, None
@@ -1906,8 +1975,9 @@ class App:
             self.sleep_on = False
             self.screen.on(False)
             return
+        self.sleep_clock = mode == "clock"
         self.sleep_on, self.sleep_t0 = True, time.monotonic()
-        self.sleep_until = math.inf if mode == "night" else self.sleep_t0 + int(mode) * 60
+        self.sleep_until = math.inf if mode in ("night", "clock") else self.sleep_t0 + int(mode) * 60
         self.sleep_first = random.randrange(len(retro.SLEEP))   # a different one first each night
         self.sleep_key = None
         self.screen.set_level(self.st["display"].get("sleep_brightness", 8))
@@ -1926,6 +1996,18 @@ class App:
         if time.monotonic() > self.sleep_until:
             self.sleep_on = False
             self.screen.on(False)
+            return
+        if self.sleep_clock:
+            self.sleep_name = "Red clock"
+            try:
+                im = night_clock(self, datetime.now(self.tz))
+            except Exception as e:                               # never keep the screen lit on an error
+                print(f"[sleep] {e!r}", flush=True)
+                self.sleep_on = False
+                self.screen.on(False)
+                return
+            if zlib.crc32(im.tobytes()) != self.last_crc:        # once a minute; the panel need not be rewritten
+                self.push(im)
             return
         key = self.sleep_key
         try:
@@ -2441,6 +2523,21 @@ class App:
             elif ev.startswith("wake_test:") and not self.wake:
                 self.wake_ring({"time": "", "label": "TEST", "sound": ev[10:]}, now, test=True)
             return True
+        if ev == "AB_setup":                                    # both keys held 10 s: how to connect to Pultwerk
+            self.beep("key", now)
+            self.stop_game()
+            self.boot_seq = None
+            self.end_takeover()
+            self.set_radar(False)
+            self.last_input = time.time()
+            if self.asleep:
+                self.toggle_sleep(now)
+            if self.wifi and self.wifi.active:
+                return True
+            offline = bool(self.wifi and self.wifi.enabled and self.wifi.online() is False)
+            if not (offline and self.wifi.request_setup()):     # online: the QR code to the control page
+                self.ip_t, self.joined_until = 0.0, time.monotonic() + CONNECT_SCREEN_S
+            return True
         if ev == "B_long" and not (self.on_radio() and not self.asleep):
             ev = "B"                                             # a long B is only special on the radio screen
         if self.alarm_shown() and ev in ("A_short", "B", "A_long", "AB_long"):
@@ -2509,7 +2606,10 @@ class App:
         if ev == "sleep_preview":
             self.set_radar(False)
             self.end_takeover()
-            self.show_for("sleep", None, SLEEP_PREVIEW_S * len(retro.SLEEP))
+            if self.st["display"].get("sleep_animation") == "clock":
+                self.show_for("nightclock", None, 10)
+            else:
+                self.show_for("sleep", None, SLEEP_PREVIEW_S * len(retro.SLEEP))
             return True
         if ev == "boot":
             self.end_takeover()
@@ -2653,6 +2753,13 @@ class App:
             return False
         return True
 
+    def place(self):
+        """Where the display is, for the page."""
+        loc = self.cfg["location"]
+        return {"name": loc.get("name", ""), "country": loc.get("country", ""), "lat": loc.get("lat"),
+                "lon": loc.get("lon"), "timezone": loc.get("timezone", ""), "from_page": bool(self.st["location"]["country"]),
+                "prayer_method": places.method_name(self.cfg["prayer"]["method"])}
+
     def preview_png(self):
         shown = self.last_img is not None and (not self.asleep or self.sleep_on)
         im = self.last_img if shown else Image.new("RGB", (S, S), BG)
@@ -2703,7 +2810,8 @@ class App:
                 "weather_ok": self.data.weather is not None,
                 "cpu_temp": None if self.cpu_c is None else round(self.cpu_c, 1),
                 "games": {gid: {"state": g.state, "score": g.score, "best": g.best} for gid, g in self.games.items()},
-                "radio": self.radio.status(), "wake": self.wake_status(), "time": datetime.now(self.tz).strftime("%H:%M:%S")}
+                "radio": self.radio.status(), "wake": self.wake_status(), "time": datetime.now(self.tz).strftime("%H:%M:%S"),
+                "place": self.place()}
 
     def run(self):
         if not self.offline:

@@ -4,7 +4,7 @@
 # Everything you change day to day (screens, order, brightness, gauge, sound, tickers)
 # lives in settings.json and is edited from the web page:  http://<pi>:8080
 
-[location]
+[location]                         # the control page (More -> Location) can set another place; this is the fallback
 name = "Riyadh"
 lat = 24.7136          # put your own coordinates here (radar, weather, prayer, sun, moon)
 lon = 46.6753
@@ -48,6 +48,7 @@ cycle = 22                         # Button A: short = next slide, long = sleep/
 radar = 23                         # Button B: toggle radar
 long_press_seconds = 1.5
 both_seconds = 3                   # hold A and B together this long for a retro animation
+setup_seconds = 10                 # keep holding: control page QR, or the Wi-Fi setup when offline
 
 [gauge]
 enabled = true

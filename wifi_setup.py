@@ -5,9 +5,11 @@
 
 The Pi has one radio: it cannot scan or join while the hotspot is up, so the network list is read just
 before the hotspot starts, and known networks are retried by taking the hotspot down for a moment.
-Everything goes through nmcli (NetworkManager); install.sh allows this user to change networks.
+Everything goes through nmcli (NetworkManager); install.sh allows this user to change networks, and to set the
+Wi-Fi country (which channels the radio may use; it follows the location set on the control page) with raspi-config or iw.
 Times are monotonic because the clock jumps when the Pi first reaches a time server.
 """
+import re
 import secrets
 import shutil
 import subprocess
@@ -20,6 +22,8 @@ CLIENT_CON_PREFIX = "wifi-"
 PASSWORD_LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"       # nothing that reads like another on a small screen
 WIFI_TYPE = "802-11-wireless"
 PAGE_IDLE = 300                                            # seconds a visit to the page keeps the hotspot up
+
+COUNTRY_RE = re.compile(r"^[A-Z]{2}$")                     # ISO 3166-1 alpha-2
 
 
 def split_terse(line):
@@ -56,7 +60,7 @@ class WifiSetup:
         self.hotspot_password = "".join(secrets.choice(PASSWORD_LETTERS) for _ in range(8))
         self.lock = threading.Lock()
         self.wake = threading.Event()
-        self.state = "idle"                                        # idle | hotspot | joining
+        self.state = "idle"                                        # idle | starting | hotspot | joining
         self.error = None
         self.networks = []
         self.joining_ssid = None
@@ -127,6 +131,42 @@ class WifiSetup:
                 best[r[0]] = {"ssid": r[0], "signal": signal, "security": r[2]}
         with self.lock:
             self.networks = sorted(best.values(), key=lambda n: -n["signal"])
+
+    # -- Wi-Fi country
+    def read_country(self):
+        """The radio's country code, or None when it is not set (00) or iw is missing."""
+        if not shutil.which("iw"):
+            return None
+        try:
+            out = subprocess.run(["iw", "reg", "get"], capture_output=True, text=True, timeout=10).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        m = re.search(r"^country ([A-Z]{2}):", out, re.M)          # the first is the global one, not a phy's own
+        return m.group(1) if m else None
+
+    def set_country(self, code):
+        """Set and keep the Wi-Fi country (raspi-config writes it to the boot command line too). True when set."""
+        code = str(code or "").strip().upper()
+        if not COUNTRY_RE.match(code):
+            return False
+        if code == self.read_country():
+            return True
+        tries = []
+        if shutil.which("raspi-config"):
+            tries.append(["sudo", "-n", shutil.which("raspi-config"), "nonint", "do_wifi_country", code])
+        if shutil.which("iw"):
+            tries.append(["sudo", "-n", shutil.which("iw"), "reg", "set", code])
+        for cmd in tries:
+            try:
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            except (OSError, subprocess.TimeoutExpired) as e:
+                print(f"[wifi] country {code}: {e!r}", flush=True)
+                continue
+            if r.returncode == 0:
+                print(f"[wifi] country set to {code}", flush=True)
+                return True
+            print(f"[wifi] country {code}: {r.stderr.strip()}", flush=True)
+        return False
 
     # -- hotspot
     def start_hotspot(self):
@@ -286,6 +326,8 @@ class WifiSetup:
             networks = list(self.networks)
         if state == "joining":
             stage = "joining"
+        elif state == "starting":
+            stage = "starting"
         elif state == "hotspot" and (self.page_t is not None or self.has_client):
             stage = "open"
         else:
@@ -316,6 +358,7 @@ class WifiSetup:
         with self.lock:
             if self.state != "idle":
                 return True
+            self.state = "starting"                                # the screen says so while it scans
             self.force = True
             self.error = None
         self.page_t = None

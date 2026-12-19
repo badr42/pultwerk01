@@ -199,7 +199,10 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:30px 0 calc(4
       <div class="row"><div class="grow"><div class="name">Sleep at night</div><div class="desc">Dial light off, then the screen after its sleep animation; any key wakes it</div></div>
         <label class="sw"><input type="checkbox" id="night"><span></span></label></div>
       <div class="split" id="nightBox"><label>Sleep at<input type="time" id="sleepAt"></label><label>Wake at<input type="time" id="wakeAt"></label></div>
-      <div class="row"><div class="grow"><div class="name">Sleep animation</div><div class="desc">Cat, robot, night sky, moon and standby light, 2 min each, dimmed. Also after a long press on NEXT.</div></div>
+      <div class="row"><div class="grow"><div class="name">Red clock at night</div><div class="desc">While asleep, the time in deep red all night instead of going dark, as dim as the screen goes</div></div>
+        <button class="btn" style="padding:7px 12px" id="redClockPlay">Show</button>
+        <label class="sw"><input type="checkbox" id="redClock"><span></span></label></div>
+      <div class="row" id="sleepAnimRow"><div class="grow"><div class="name">Sleep animation</div><div class="desc">Cat, robot, night sky, moon and standby light, 2 min each, dimmed. Also after a long press on NEXT.</div></div>
         <button class="btn" style="padding:7px 12px" id="sleepPlay">Play</button>
         <select id="sleepAnim" aria-label="Sleep animation"><option value="off">Off</option><option value="10">10 min</option><option value="30">30 min</option><option value="night">All night</option></select></div>
       <div class="slider" id="sleepBrightBox"><div class="top"><span>Brightness while asleep</span><span class="val" id="sleepBrightVal"></span></div><input type="range" id="sleepBright" min="1" max="50"></div>
@@ -322,8 +325,17 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:30px 0 calc(4
     </section>
     <section style="padding-top:22px">
       <h2>Location</h2>
-      <div class="card"><div class="row"><div class="grow"><div class="name" id="locName"></div><div class="desc" id="locLine"></div></div></div></div>
-      <p class="hint" style="margin-top:10px">Prayer times, weather, sun and moon use this, and the radar unless you give it its own centre. Change it in config.toml on the Pi.</p>
+      <div class="card">
+        <div class="row"><div class="grow"><div class="name" id="locName"></div><div class="desc" id="locLine"></div></div></div>
+        <div class="row"><div class="grow"><div class="name">Country</div></div>
+          <select id="locCountry" aria-label="Country" style="max-width:200px"></select></div>
+        <div class="row" id="locCityRow"><div class="grow"><div class="name">City</div><div class="desc">The main cities, one per time zone</div></div>
+          <select id="locCity" aria-label="City" style="max-width:200px"></select></div>
+        <div class="rs" id="locFindRow"><input type="text" id="locQ" placeholder="Another town in this country" enterkeyhint="search" autocomplete="off" aria-label="Search for a town">
+          <button class="btn" id="locFind">Search</button></div>
+      </div>
+      <div class="card" style="margin-top:8px;display:none" id="locResults"></div>
+      <p class="hint" style="margin-top:10px">The clock, prayer times, weather, sun and moon follow this, and the radar unless you give it its own centre. The prayer method and the Wi-Fi country follow the country. "As in config.toml" goes back to the Pi's own setting.</p>
       <div class="btns"><button class="btn" id="refresh">Refresh prices and weather now</button></div>
     </section>
     <section style="padding-top:22px">
@@ -350,7 +362,7 @@ const h = (tag, attrs = {}, ...kids) => {
   for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : document.createTextNode(k));
   return e;
 };
-let S, CAT, ST = {}, LOC = {}, RADAR_NM = 20;
+let S, CAT, ST = {}, LOC = {}, RADAR_NM = 20, HOME = {}, COUNTRIES = [];
 const RANGES = [5, 10, 15, 20, 30, 40, 50, 75, 100];
 const STEPS = [3, 5, 8, 10, 12, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600];
 const ZONES = ["Asia/Riyadh","Asia/Dubai","Asia/Kuwait","Asia/Qatar","Asia/Bahrain","Africa/Cairo","Asia/Amman","Europe/Istanbul",
@@ -491,6 +503,7 @@ function wireWake() {
 }
 
 /* ---------- display ---------- */
+let lastAnim = "10";                                     // the animation to go back to when the red clock is switched off
 function renderDisplay() {
   const d = S.display;
   $("#bright").value = d.brightness; $("#brightVal").textContent = d.brightness + " %";
@@ -498,7 +511,11 @@ function renderDisplay() {
   $("#sleepAt").value = d.sleep_at; $("#wakeAt").value = d.wake_at;
   $("#clock24").checked = d.clock_24h; $("#bootInfo").checked = d.boot_info;
   $("#bootAnim").checked = d.boot_animation; $("#announce").checked = d.announce_screens;
-  $("#sleepAnim").value = d.sleep_animation; $("#sleepBrightBox").style.display = d.sleep_animation === "off" ? "none" : "";
+  const red = d.sleep_animation === "clock";
+  $("#redClock").checked = red; $("#redClockPlay").style.display = red ? "" : "none";
+  $("#sleepAnimRow").style.display = red ? "none" : "";
+  if (!red) { $("#sleepAnim").value = d.sleep_animation; lastAnim = d.sleep_animation; }
+  $("#sleepBrightBox").style.display = d.sleep_animation === "off" ? "none" : "";
   $("#cpuAlarm").checked = d.cpu_alarm; $("#cpuAlarmC").value = String(d.cpu_alarm_c);
   $("#sleepBright").value = d.sleep_brightness; $("#sleepBrightVal").textContent = d.sleep_brightness + " %";
 }
@@ -516,6 +533,12 @@ function wireDisplay() {
   $("#cpuAlarmTest").onclick = () => { act("alarm_test"); toast("Showing the alarm for 10 s"); };
   $("#bootPlay").onclick = () => { act("boot"); toast("Playing the start-up"); };
   $("#sleepAnim").onchange = e => { save({display: {sleep_animation: e.target.value}}); renderDisplay(); };
+  $("#redClock").onchange = e => {
+    save(e.target.checked ? {display: {sleep_animation: "clock", sleep_brightness: 1}}   // as dim as it goes
+                          : {display: {sleep_animation: lastAnim}});
+    renderDisplay();
+  };
+  $("#redClockPlay").onclick = () => { act("sleep_preview"); toast("Showing the red clock for 10 s"); };
   $("#sleepBright").oninput = e => { $("#sleepBrightVal").textContent = e.target.value + " %"; save({display: {sleep_brightness: +e.target.value}}, 250); };
   $("#sleepPlay").onclick = () => { act("sleep_preview"); toast("Playing the sleep animations, 5 s each"); };
 }
@@ -790,8 +813,7 @@ function renderMore() {
         zones.map(z => h("option", {value: z, selected: z === w.tz}, z.replace("_", " ")))))));
   });
   $("#cdLabel").value = S.countdown.label; $("#cdDate").value = S.countdown.date;
-  $("#locName").textContent = LOC.name || "Location";
-  $("#locLine").textContent = LOC.lat != null ? `${(+LOC.lat).toFixed(4)}, ${(+LOC.lon).toFixed(4)} · ${LOC.timezone}` : "";
+  showPlace();
 }
 
 /* ---------- live status ---------- */
@@ -802,6 +824,7 @@ async function poll() {
   const before = saves;
   try {
     ST = await api("/api/status");
+    if (ST.place) { LOC = ST.place; showPlace(); }
     const bits = [`<b>${ST.asleep ? "Asleep" + (ST.sleep_anim ? " · " + ST.sleep_anim : "") : ST.slide ? screenName(ST.slide_id) + (ST.slide.includes("·") ? " · " + ST.slide.split("·")[1].trim() : "") : "…"}</b>`];
     if (ST.brightness != null) bits.push(`${ST.brightness} %`);
     $("#now").innerHTML = bits.join(" &nbsp;·&nbsp; ");
@@ -829,12 +852,81 @@ async function poll() {
   polling = false;
 }
 
+/* ---------- location ---------- */
+const countryName = code => (COUNTRIES.find(c => c[0] === code) || [])[1] || "";
+let placeKey = "";
+function showPlace() {
+  const key = JSON.stringify([LOC.name, LOC.country, LOC.lat, LOC.lon, LOC.timezone, LOC.prayer_method]);
+  if (key === placeKey) return;
+  placeKey = key;
+  const cn = countryName(LOC.country);
+  $("#locName").textContent = (LOC.name || "Location") + (cn && cn !== LOC.name ? ", " + cn : "");
+  $("#locLine").textContent = LOC.lat != null ? [`${(+LOC.lat).toFixed(4)}, ${(+LOC.lon).toFixed(4)}`, LOC.timezone,
+    LOC.prayer_method && "prayer: " + LOC.prayer_method].filter(Boolean).join(" · ") : "";
+  const rh = $("#radarHome");
+  if (rh) rh.textContent = LOC.lat != null ? `${LOC.name || "Home"} · ${fmtLL(LOC.lat, LOC.lon)}` : "The location in config.toml";
+}
+function setPlace(country, p) {
+  const loc = country ? {country, name: p.name, lat: p.lat, lon: p.lon, timezone: p.timezone}
+                      : {country: "", name: "", lat: null, lon: null, timezone: ""};
+  save({location: loc}, 0);
+  $("#locResults").style.display = "none";
+  toast(country ? "Moved to " + p.name : "Back to config.toml");
+  setTimeout(poll, 900);
+}
+async function loadCities(code) {
+  const sel = $("#locCity");
+  $("#locCityRow").style.display = $("#locFindRow").style.display = code ? "" : "none";
+  $("#locResults").style.display = "none";
+  sel.replaceChildren();
+  if (!code) return [];
+  let cities = [];
+  try { cities = await api("/api/places/cities?country=" + code); } catch (e) { toast(e.message, true); }
+  const cur = S.location;
+  const same = c => cur.country === code && c.name === cur.name && Math.abs(c.lat - cur.lat) < 0.01 && Math.abs(c.lon - cur.lon) < 0.01;
+  if (cur.country === code && !cities.some(same)) cities = [{name: cur.name, region: "", lat: cur.lat, lon: cur.lon, timezone: cur.timezone}, ...cities];
+  cities.forEach((c, i) => sel.add(new Option(c.name + (c.region ? " (" + c.region + ")" : ""), i, false, same(c))));
+  sel.onchange = () => setPlace(code, cities[+sel.value]);
+  $("#locCityRow").style.display = cities.length ? "" : "none";
+  return cities;
+}
+async function findTown() {
+  const q = $("#locQ").value.trim(), box = $("#locResults"), code = $("#locCountry").value;
+  if (!q) return;
+  box.style.display = ""; box.replaceChildren(h("div", {class: "empty"}, "Searching…"));
+  try {
+    const res = await api(`/api/places/search?q=${encodeURIComponent(q)}&country=${code}`);
+    box.replaceChildren();
+    if (!res.length) box.append(h("div", {class: "empty"}, "Nothing found in " + countryName(code) + "."));
+    for (const p of res) box.append(h("div", {class: "row"},
+      h("div", {class: "grow"}, h("div", {class: "name"}, p.name), h("div", {class: "desc"}, [p.region, p.timezone].filter(Boolean).join(" · "))),
+      h("button", {class: "btn", style: "padding:7px 12px", onclick: async () => { setPlace(code, p); $("#locQ").value = ""; await loadCities(code); }}, "Use")));
+  } catch (e) { box.replaceChildren(h("div", {class: "empty"}, "Search failed: " + e.message)); }
+}
+function wireLocation() {
+  const sel = $("#locCountry");
+  sel.add(new Option("As in config.toml" + (HOME.name ? " (" + HOME.name + ")" : ""), ""));
+  for (const [code, name] of COUNTRIES) sel.add(new Option(name, code));
+  sel.value = S.location.country || "";
+  loadCities(sel.value);
+  sel.onchange = async () => {
+    const code = sel.value;
+    const cities = await loadCities(code);
+    if (!code) setPlace("", null);
+    else if (cities.length) { $("#locCity").value = "0"; setPlace(code, cities[0]); }
+    else { $("#locQ").focus(); toast("Search for a town in " + countryName(code)); }
+  };
+  $("#locFind").onclick = findTown;
+  $("#locQ").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); findTown(); } };
+}
+
 /* ---------- start ---------- */
 function renderAll() { renderScreens(); renderWake(); renderDisplay(); renderGauge(); renderRadar(); renderRetro(); renderSound(); renderRadio(); draft = S.tickers.map(t => ({...t})); renderTickers(); renderMore(); }
 async function start() {
   try {
     const st = await api("/api/state");
     S = st.settings; CAT = st.catalogue; ST = st.status; LOC = st.location || {}; RADAR_NM = st.radar_default_nm || 20;
+    HOME = st.home || {}; COUNTRIES = st.countries || []; if (ST.place) LOC = ST.place;
   } catch (e) { $("#now").textContent = "Display not reachable: " + e.message; return; }
   renderAll(); wireWake(); wireDisplay(); wireRadar(); wireRetro(); wireSound(); wireRadio();
   document.querySelectorAll("[data-act]").forEach(b => b.onclick = () => act(b.dataset.act));
@@ -846,6 +938,7 @@ async function start() {
   $("#cdLabel").onchange = e => save({countdown: {label: e.target.value.toUpperCase()}}, 0);
   $("#cdDate").onchange = e => e.target.value && save({countdown: {date: e.target.value}}, 0);
   $("#refresh").onclick = () => { act("refresh"); toast("Fetching…"); };
+  wireLocation();
   $("#wifiSetup").onclick = () => {
     if (confirm("Disconnect the display from Wi-Fi and show a setup code on its screen?")) act("wifi_setup");
   };
