@@ -115,6 +115,17 @@ input[type=text]{width:100%}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .chip{border:1px solid var(--line);background:transparent;border-radius:99px;padding:5px 10px;font-size:12.5px;color:var(--mute)}
 
+.al{border-top:1px solid var(--line);padding:12px 14px}
+.al:first-child{border-top:0}
+.al .line{display:flex;align-items:center;gap:10px}
+.al .line+.line{margin-top:10px}
+.al input[type=time]{font-size:20px;font-weight:500}
+.al select{flex:none}
+.al.off input[type=time]{color:var(--mute)}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:5px;flex:1}
+.days button{height:36px;padding:0;border-radius:10px;border:1px solid var(--line);background:transparent;font-size:12.5px;color:var(--mute)}
+.days button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+
 /* photos */
 .upload{display:flex;align-items:center;gap:12px}
 .upload input{display:none}
@@ -149,7 +160,7 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:30px 0 calc(4
 </header>
 
 <nav><div class="wrap" id="tabs">
-  <a href="#screens">Screens</a><a href="#display">Display</a><a href="#gauge">Gauge</a><a href="#radar">Radar</a><a href="#retro">Retro</a><a href="#sound">Sound</a>
+  <a href="#screens">Screens</a><a href="#wake">Alarm</a><a href="#display">Display</a><a href="#gauge">Gauge</a><a href="#radar">Radar</a><a href="#retro">Retro</a><a href="#sound">Sound</a>
   <a href="#radio">Radio</a><a href="#tickers">Tickers</a><a href="#photos">Photos</a><a href="#more">More</a>
 </div></nav>
 
@@ -158,6 +169,24 @@ footer{color:var(--faint);font-size:12px;text-align:center;padding:30px 0 calc(4
     <h2>Screens</h2>
     <p class="hint">Switch screens on or off, set how long each stays, and use the arrows to change the order. Tap a name to show it now.</p>
     <div class="card" id="screenList"></div>
+  </section>
+
+  <section id="wake">
+    <h2>Alarm</h2>
+    <p class="hint">Wakes the display and rings, also at night, in quiet hours and when muted. Press a key to snooze, hold one to stop. With no days picked it rings once.</p>
+    <div class="card">
+      <div class="row"><div class="grow"><div class="name" id="wakeName"></div><div class="desc" id="wakeLine"></div></div>
+        <button class="btn" style="padding:7px 12px" id="wakeSnooze">Snooze</button>
+        <button class="btn primary" style="padding:7px 12px" id="wakeStop">Stop</button></div>
+    </div>
+    <div class="card" style="margin-top:12px" id="wakeList"></div>
+    <div class="btns"><button class="btn" id="wakeAdd">Add alarm</button><button class="btn" id="wakeTest">Test for 10 s</button></div>
+    <div class="card" style="margin-top:12px">
+      <div class="slider"><div class="top"><span>Alarm volume</span><span class="val" id="wakeVolVal"></span></div><input type="range" id="wakeVol" min="1" max="100" aria-label="Alarm volume">
+        <div class="desc">Starts softer and reaches this after 30 s.</div></div>
+      <div class="row"><div class="grow"><div class="name">Snooze for</div></div>
+        <select id="wakeSnoozeMin" aria-label="Snooze for"></select></div>
+    </div>
   </section>
 
   <section id="display">
@@ -340,7 +369,7 @@ async function api(path, opts = {}) {
   return body;
 }
 const post = (path, data) => api(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)});
-let pending = {}, saveTimer = null;
+let pending = {}, saveTimer = null, saves = 0;                 // saves: changes when something is saved or being saved
 function merge(a, b) {
   for (const [k, v] of Object.entries(b)) {
     if (v && typeof v === "object" && !Array.isArray(v) && a[k] && typeof a[k] === "object" && !Array.isArray(a[k])) merge(a[k], v);
@@ -349,6 +378,7 @@ function merge(a, b) {
   return a;
 }
 function save(patch, delay = 350) {
+  saves++;
   merge(S, JSON.parse(JSON.stringify(patch)));
   merge(pending, patch);
   clearTimeout(saveTimer);
@@ -359,6 +389,7 @@ async function flush() {
   if (!Object.keys(p).length) return;
   try { S = await post("/api/settings", p); toast("Saved"); }
   catch (e) { toast("Not saved: " + e.message, true); }
+  saves++;
 }
 async function act(name, arg) {
   try { await post("/api/action", {name, arg}); setTimeout(poll, 350); }
@@ -369,7 +400,7 @@ function toast(msg, err) {
   const t = $("#toast"); t.textContent = msg; t.className = "toast show" + (err ? " err" : "");
   clearTimeout(toastT); toastT = setTimeout(() => t.className = "toast" + (err ? " err" : ""), err ? 3500 : 1200);
 }
-const screenName = id => id === "radar" ? "Radar" : id === "alarm" ? "CPU alarm" : ((CAT.screens.find(s => s.id === id) || {}).name || id);
+const screenName = id => id === "radar" ? "Radar" : id === "alarm" ? "CPU alarm" : id === "wake" ? "Alarm" : ((CAT.screens.find(s => s.id === id) || {}).name || id);
 
 /* ---------- screens ---------- */
 function renderScreens() {
@@ -403,6 +434,60 @@ function renderScreens() {
         h("button", {class: "mini", "aria-label": "Move up", disabled: i === 0, onclick: () => move(-1)}, "▲"),
         h("button", {class: "mini", "aria-label": "Move down", disabled: i === S.screens.length - 1, onclick: () => move(1)}, "▼"))));
   });
+}
+
+/* ---------- wake-up alarm ---------- */
+const DAYS = [[6, "Sun"], [0, "Mon"], [1, "Tue"], [2, "Wed"], [3, "Thu"], [4, "Fri"], [5, "Sat"]];   // Monday = 0 on the Pi
+function inTime(min) {
+  const d = Math.floor(min / 1440), hr = Math.floor(min % 1440 / 60), m = min % 60;
+  return [d && d + " d", hr && hr + " h", !d && m && m + " min"].filter(Boolean).join(" ");
+}
+function renderWakeNow() {
+  const w = ST.wake || {}, n = w.next;
+  $("#wakeName").textContent = w.state === "ringing" ? "Ringing" : w.state === "snoozed" ? `Snoozed until ${w.until}`
+    : n ? `Next: ${n.day} ${n.time}` : "No alarm set";
+  $("#wakeLine").textContent = w.state === "off" && n ? `in ${inTime(n.minutes)}` : "";
+  $("#wakeSnooze").style.display = w.state === "ringing" ? "" : "none";
+  $("#wakeStop").style.display = w.state === "ringing" || w.state === "snoozed" ? "" : "none";
+  $("#wakeTest").disabled = w.state !== "off";
+}
+function renderWake() {
+  const list = S.wake.alarms, box = $("#wakeList"); box.replaceChildren();
+  if (!list.length) box.append(h("div", {class: "empty"}, "No alarms yet."));
+  list.forEach((a, i) => {
+    const set = (patch, again = true) => {
+      save({wake: {alarms: S.wake.alarms.map((x, j) => j === i ? {...x, ...patch} : x)}}, 0);
+      if (again) renderWake();
+    };
+    box.append(h("div", {class: "al" + (a.enabled ? "" : " off")},
+      h("div", {class: "line"},
+        h("input", {type: "time", value: a.time, "aria-label": "Alarm time", onchange: e => e.target.value && set({time: e.target.value, enabled: true})}),
+        h("div", {class: "grow desc"}, a.days.length === 7 ? "Every day" : a.days.length ? "" : "Once"),
+        h("label", {class: "sw"}, h("input", {type: "checkbox", checked: a.enabled, "aria-label": "Alarm on",
+          onchange: e => set({enabled: e.target.checked})}), h("span")),
+        h("button", {class: "mini", "aria-label": "Remove alarm", onclick: () => {
+          save({wake: {alarms: S.wake.alarms.filter((_, j) => j !== i)}}, 0); renderWake(); }}, "×")),
+      h("div", {class: "line"}, h("div", {class: "days"}, DAYS.map(([d, name]) => h("button", {"aria-pressed": a.days.includes(d) ? "true" : "false",
+        onclick: () => set({days: a.days.includes(d) ? a.days.filter(x => x !== d) : [...a.days, d].sort()})}, name)))),
+      h("div", {class: "line"},
+        h("input", {type: "text", value: a.label, maxlength: "20", placeholder: "Label", "aria-label": "Label", onchange: e => set({label: e.target.value.trim()}, false)}),
+        h("select", {"aria-label": "Sound", onchange: e => set({sound: e.target.value}, false)},
+          h("option", {value: "tone", selected: a.sound === "tone"}, "Tone"), h("option", {value: "radio", selected: a.sound === "radio"}, "Radio")))));
+  });
+  $("#wakeAdd").disabled = list.length >= 8;
+  $("#wakeVol").value = S.wake.volume; $("#wakeVolVal").textContent = S.wake.volume + " %";
+  const opts = [...new Set([5, 9, 10, 15, 20, 30, S.wake.snooze_min])].sort((a, b) => a - b);
+  $("#wakeSnoozeMin").replaceChildren(...opts.map(v => h("option", {value: v, selected: v === S.wake.snooze_min}, v + " min")));
+  renderWakeNow();
+}
+function wireWake() {
+  $("#wakeAdd").onclick = () => {
+    save({wake: {alarms: [...S.wake.alarms, {time: "07:00", days: [], enabled: true, label: "", sound: "tone"}]}}, 0); renderWake(); };
+  $("#wakeTest").onclick = () => { act("wake_test", S.wake.alarms.some(a => a.enabled && a.sound === "radio") ? "radio" : "tone"); toast("Ringing for 10 s"); };
+  $("#wakeStop").onclick = () => act("wake_stop");
+  $("#wakeSnooze").onclick = () => act("wake_snooze");
+  $("#wakeVol").oninput = e => { $("#wakeVolVal").textContent = e.target.value + " %"; save({wake: {volume: +e.target.value}}, 250); };
+  $("#wakeSnoozeMin").onchange = e => save({wake: {snooze_min: +e.target.value}});
 }
 
 /* ---------- display ---------- */
@@ -714,6 +799,7 @@ let polling = false, imgBusy = false;
 async function poll() {
   if (polling || document.hidden) return;
   polling = true;
+  const before = saves;
   try {
     ST = await api("/api/status");
     const bits = [`<b>${ST.asleep ? "Asleep" + (ST.sleep_anim ? " · " + ST.sleep_anim : "") : ST.slide ? screenName(ST.slide_id) + (ST.slide.includes("·") ? " · " + ST.slide.split("·")[1].trim() : "") : "…"}</b>`];
@@ -725,7 +811,10 @@ async function poll() {
     document.querySelectorAll("#screenList .row").forEach(r => r.classList.toggle("current", r.dataset.id === ST.slide_id));
     const gl = $("#gaugeLive"); if (gl) { const m = CAT.gauge_metrics.find(m => m.id === S.gauge.metric);
       gl.textContent = ST.gauge_value != null ? `${ST.gauge_value}${m && m.unit ? " " + m.unit : ""}` : ""; }
-    renderRadioNow();
+    renderRadioNow(); renderWakeNow();
+    if (saves === before && !Object.keys(pending).length && !$("#wakeList").contains(document.activeElement)
+        && JSON.stringify(ST.wake.alarms) !== JSON.stringify(S.wake.alarms)) {   // a one-time alarm rang and switched itself off
+      S.wake.alarms = ST.wake.alarms; renderWake(); }
     document.querySelectorAll("#tickerList .sstate").forEach((el, i) => {
       const t = draft[i]; if (!t || !t.symbol) return;
       const live = (ST.quotes_ok || []).includes(t.symbol.toUpperCase());
@@ -741,13 +830,13 @@ async function poll() {
 }
 
 /* ---------- start ---------- */
-function renderAll() { renderScreens(); renderDisplay(); renderGauge(); renderRadar(); renderRetro(); renderSound(); renderRadio(); draft = S.tickers.map(t => ({...t})); renderTickers(); renderMore(); }
+function renderAll() { renderScreens(); renderWake(); renderDisplay(); renderGauge(); renderRadar(); renderRetro(); renderSound(); renderRadio(); draft = S.tickers.map(t => ({...t})); renderTickers(); renderMore(); }
 async function start() {
   try {
     const st = await api("/api/state");
     S = st.settings; CAT = st.catalogue; ST = st.status; LOC = st.location || {}; RADAR_NM = st.radar_default_nm || 20;
   } catch (e) { $("#now").textContent = "Display not reachable: " + e.message; return; }
-  renderAll(); wireDisplay(); wireRadar(); wireRetro(); wireSound(); wireRadio();
+  renderAll(); wireWake(); wireDisplay(); wireRadar(); wireRetro(); wireSound(); wireRadio();
   document.querySelectorAll("[data-act]").forEach(b => b.onclick = () => act(b.dataset.act));
   $("#dialLight").onchange = e => save({gauge: {backlight: e.target.checked}});
   $("#sweep").onclick = () => act("gauge_test");

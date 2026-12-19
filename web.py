@@ -8,7 +8,7 @@ Standard library only (no Flask): a threaded HTTP server with a small JSON API a
     GET  /api/screen.png         what the round screen shows right now
     POST /api/settings           partial settings JSON, merged and saved
     POST /api/action             {"name": "next"|"prev"|"radar"|"toggle_sleep"|"show"|"sound_test"|"gauge_test"|"refresh"|"show_photo"|"retro"|"boot"|"alarm_test"
-                                  |"radio_play"|"radio_stop"|"radio_next"|"radio_try", "arg": ...}
+                                  |"radio_play"|"radio_stop"|"radio_next"|"radio_try"|"wake_test"|"wake_stop"|"wake_snooze", "arg": ...}
     GET  /api/radio/search?q=    stations from radio-browser.info
     GET  /api/photos             list of photos
     GET  /api/photos/thumb?name= 240 px JPEG thumbnail (cached in .thumbs/)

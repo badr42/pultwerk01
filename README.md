@@ -77,6 +77,7 @@ Then open the control page on your phone (same Wi-Fi): the address is printed by
 |---|---|
 | Top | Live picture of the round screen, Prev / Next / Radar / Sleep |
 | Screens | Switch each screen on or off, change the order (arrows), set how long each stays; tap a name to show it now |
+| Alarm | Up to 8 wake-up alarms: time, days (none = once), label, tone or radio; alarm volume, snooze length, Test, and Snooze / Stop while one rings |
 | Display | Brightness (one level all day); night sleep times (03:00 to 09:00 unless changed); sleep animation (off, 10 or 30 min, all night) and its brightness; 24-hour clock; start-up QR code; retro start-up (with a Play button); announcements that show their screen; CPU temperature alarm (limit, Test button) |
 | Gauge | Dial light on/off; what the needle shows (16 choices); sweep test |
 | Radar | Centre it on home or any spot (latitude, longitude), and set the range from 5 to 100 nm |
@@ -103,6 +104,8 @@ Photos · Clock · Date · Month calendar · World clocks · Day/month/year prog
 
 **Radio:** internet radio through the speaker. Add favourites on the control page (search by name, city or style, or paste a stream address: MP3, AAC, HLS, `.pls` or `.m3u`). It plays until you stop it, also at night, while the display sleeps and in quiet hours; mute and quiet hours are for event sounds only, and the radio has its own volume. Event sounds (hour, prayer, games, the CPU alarm) play over it while the radio dips. On the Radio screen B plays or stops and holding B goes to the next favourite; the needle swings across the dial to that station's place, like a tuner. The screen shows the station, the song when the station sends it, and a moving level band; when the stream drops it says RECONNECTING and keeps trying (2 s, then longer, up to every 30 s). After a restart (an update) within 10 minutes it plays on. It needs `ffmpeg`: run `bash install.sh` once after updating to this version. For music set `sample_rate = 44100` under `[sound]` in `config.toml` (new installs have it).
 
+**Wake-up alarm:** at its time the display wakes, a pixel sunrise comes up behind the time and the alarm rings, louder over 30 s. It rings at night, in quiet hours and when muted, with its own volume. Press a key to snooze (9 min unless changed), hold one for 1.5 s to stop; holding A also ends a snoozed alarm. After stopping it the display stays awake. Unanswered, it stops after 15 minutes. An alarm with no days rings once and switches itself off. Set to Radio it plays the current favourite, and the tone rings instead if the station is not playing within 12 s. A restart (an update) during the alarm or a snooze carries on with it, and an alarm missed by up to 10 minutes still rings; the state is kept in `wake.json`. There is no clock battery: after a power cut the Pi needs the network to know the time.
+
 **CPU temperature alarm:** the CPU temperature is checked every 5 s. When two readings in a row reach the limit (80 °C unless changed under Display), a flashing red warning screen with a turning hazard ring shows the temperature and a siren sounds every 30 s, also at night and in quiet hours (not when muted). Any key snoozes it for 10 minutes, unless it gets 3 °C hotter. It ends by itself once the CPU is 5 °C under the limit. Test shows it for 10 s.
 
 **Announcements:** when the hour, a prayer time or a price move makes its sound, its screen (clock, that prayer, that ticker) also comes up for 15 s, even when the sound is muted or in quiet hours. Nothing happens for an announcement that is switched off under Sound, while the display sleeps, on the radar, or within a minute of a key press or a change on the page. NEXT closes it early.
@@ -114,6 +117,7 @@ Hijri dates and occasions use the Umm al-Qura calendar from aladhan.com (an offl
 - **A (NEXT)**: next screen · hold 1.5 s = sleep/wake · in radar = leave radar · skips the start-up · closes an announcement
 - **B (RADAR)**: radar on/off (on release, or after holding it 1.5 s)
 - **A and B together for 3 s**: a retro animation, also from sleep; again for another one
+- **Wake-up alarm ringing**: press a key = snooze · hold one 1.5 s = stop · while snoozed, hold A = stop
 - **CPU alarm showing**: any key snoozes it for 10 minutes
 - **On the Orbit screen**: B starts a game; while playing, A and B steer (both for 3 s quits)
 - **On the Radio screen**: B plays or stops the radio; hold B for the next favourite
@@ -145,4 +149,4 @@ Stop the service first for the hardware tests: `sudo systemctl stop desk-display
 
 ## Files
 
-`desk_display.py` display, gauge, sound, keys · `settings.py` everything the page can change (saved in `settings.json`) · `web.py` + `web_ui.html` the control page (standard library only) · `wifi_setup.py` + `wifi_ui.html` Wi-Fi setup hotspot · `retro.py` the start-up sequence and retro animations · `radio.py` internet radio (ffmpeg decodes, `Sound` mixes it under the tones) · `orbit.py` and `needle.py` the games · `prepare-image.sh` readies a master card · `config.example.toml` template for the Pi's `config.toml` (hardware and location) · `update.sh`, `desk-update.service`, `desk-update.timer` automatic updates · `fonts/` Inter and Noto Kufi Arabic (both SIL Open Font License).
+`desk_display.py` display, gauge, sound, keys · `settings.py` everything the page can change (saved in `settings.json`) · `web.py` + `web_ui.html` the control page (standard library only) · `wifi_setup.py` + `wifi_ui.html` Wi-Fi setup hotspot · `retro.py` the start-up sequence and retro animations · `radio.py` internet radio (ffmpeg decodes, `Sound` mixes it under the tones) · `wake.py` when the wake-up alarms are due · `orbit.py` and `needle.py` the games · `prepare-image.sh` readies a master card · `config.example.toml` template for the Pi's `config.toml` (hardware and location) · `update.sh`, `desk-update.service`, `desk-update.timer` automatic updates · `fonts/` Inter and Noto Kufi Arabic (both SIL Open Font License).

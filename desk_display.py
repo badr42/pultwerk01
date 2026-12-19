@@ -38,6 +38,7 @@ import needle
 import orbit
 import radio
 import retro
+import wake
 from settings import GAUGE_METRICS, RETRO_ANIMATIONS, SCREENS, Settings, _merge as merge_settings
 from wifi_setup import HOTSPOT_IP, WifiSetup
 
@@ -1262,6 +1263,11 @@ ALARM_CLEAR_C = 5                      # the alarm ends this far under the limit
 GAMES = {"orbit": orbit.Orbit, "needle": needle.Needle}   # screen id -> game; each is its own screen
 SLEEP_PREVIEW_S = 5                    # and this long each in the preview from the page
 RADIO_FPS = 8                          # the radio screen's level band moves at this rate
+WAKE_RING_S = 900                      # a wake-up alarm nobody answers stops after this
+WAKE_LATE_S = 600                      # an alarm missed by a restart still rings within this long
+WAKE_RAMP_S = 30                       # it gets louder over this long
+WAKE_CHIME_S = 2                       # the tone repeats this often
+WAKE_RADIO_S = 12                      # this long without the radio playing: the tone rings instead
 RADIO_RESUME_S = 600                   # after a restart (an update) within this long, the radio plays on
 
 
@@ -1512,6 +1518,7 @@ class Sound:
         "game_perfect": [(1319, 0.05, 0.02, "chip"), (1760, 0.09, 0, "chip")],
         "game_level": [(784, 0.05, 0.02, "chip"), (1175, 0.08, 0, "chip")],
         "alarm":      [(880, 0.16, 0, "chip"), (622, 0.16, 0, "chip")] * 3,
+        "wake":       [(659, 0.12, 0.03, "chip"), (784, 0.12, 0.03, "chip"), (988, 0.12, 0.03, "chip"), (1319, 0.34, 0, "chip")],
         "game_over":  [(659, 0.10, 0, "chip"), (523, 0.10, 0, "chip"), (415, 0.10, 0, "chip"), (330, 0.32, 0, "chip")],
     }
 
@@ -1522,6 +1529,11 @@ class Sound:
         if key not in self.cache:
             self.cache[key] = self._tone(self.PATTERNS[event], vol)
         return self.cache[key]
+
+    def hush(self):
+        """Drop the sounds still waiting to play."""
+        with self.lock:
+            self.pending.clear()
 
     def play(self, event, volume):
         if not self.enabled or event not in self.PATTERNS:
@@ -1689,7 +1701,10 @@ class App:
         self.game_t, self.game_keys, self.game_taps, self.game_presses = 0.0, {"A": False, "B": False}, set(), []
         self.temp_fn = cpu_temp
         self.cpu_c, self.alarm, self.alarm_check, self.alarm_hits = None, None, 0.0, 0
-        mixed = bool(sound and sound.enabled and sound.keep_open)
+        self.wake, self.wake_note = None, None                   # the wake-up alarm ringing or snoozed; what a key did
+        self.wake_seen, self.wake_fired = 0.0, 0.0               # last look at the alarms; the last one that rang
+        self.wake_mask = (None, None)
+        self.radio_mixed = mixed = bool(sound and sound.enabled and sound.keep_open)
         self.radio = radio.Radio(sound.rate if sound else 22050, paced=not mixed)   # paced: plays into nothing
         if mixed:
             sound.radio = self.radio
@@ -1790,6 +1805,8 @@ class App:
         if self.alarm_shown() and not (self.wifi and self.wifi.active):
             al = self.alarm
             return retro.alarm(time.time() - al["t0"], al["temp"], self.st["display"].get("cpu_alarm_c", 80), al["test"])
+        if self.wake_shown():
+            return self.wake_frame(now)
         if self.boot_seq:
             try:
                 return self.boot_seq.frame(time.monotonic() - self.boot_t0)
@@ -1857,7 +1874,7 @@ class App:
 
     def animating(self):
         """True while the screen needs fast frames."""
-        if self.boot_seq or self.alarm_shown():
+        if self.boot_seq or self.alarm_shown() or self.wake_shown():
             return True
         if self.radar or self.boot_until or (self.wifi and self.wifi.active):
             return False
@@ -1876,7 +1893,7 @@ class App:
             return
         self.beep(event, now)
         if (not self.st["display"].get("announce_screens", True) or self.radar or self.boot_seq or self.boot_until
-                or (self.wifi and self.wifi.active) or time.time() - self.last_input < 60
+                or self.wake_shown() or (self.wifi and self.wifi.active) or time.time() - self.last_input < 60
                 or (self.on_game() and self.game.state != "demo")):
             return
         self.show_for(kind, arg, ANNOUNCE_SECONDS, flourish)
@@ -2024,10 +2041,181 @@ class App:
             al["snooze_until"], al["ack_temp"] = time.time() + ALARM_SNOOZE_S, al["temp"]
         self.last_crc = None
 
+    # -- wake-up alarms (wake.py says when they are due)
+    def wake_ringing(self):
+        return bool(self.wake and self.wake["ringing"])
+
+    def wake_shown(self):
+        return self.wake_ringing() or bool(self.wake_note)
+
+    def wake_path(self):
+        return Path(self.settings.path).with_name("wake.json")
+
+    def wake_save(self):
+        """Remember what rings or is snoozed, so a restart (an update) does not lose the alarm."""
+        path = self.wake_path()
+        try:
+            tmp = path.with_suffix(".tmp")
+            ring = self.wake if self.wake and not self.wake["test"] else None
+            tmp.write_text(json.dumps({"fired": self.wake_fired, "ring": ring}))
+            os.replace(tmp, path)
+        except Exception as e:
+            print(f"[wake] state not saved: {e!r}", flush=True)
+
+    def wake_resume(self, now):
+        """After a start: carry on with an alarm that was ringing or snoozed, and catch one missed meanwhile."""
+        ts = now.timestamp()
+        self.wake_seen = ts - WAKE_LATE_S
+        try:                                                     # an alarm set after its time today is for tomorrow
+            self.wake_seen = max(self.wake_seen, min(ts, Path(self.settings.path).stat().st_mtime))
+        except OSError:
+            pass
+        try:
+            d = json.loads(self.wake_path().read_text())
+            self.wake_fired = float(d["fired"])
+            al = d["ring"]
+            if not al:
+                return
+            if al["ringing"] and 0 <= ts - al["t0"] < WAKE_RING_S:
+                self.wake_ring(al, now)
+            elif not al["ringing"] and -1800 <= ts - al["until"] < WAKE_LATE_S:
+                self.wake = al                                   # tick_wake rings it when the snooze is over
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            print(f"[wake] state not read: {e!r}", flush=True)
+
+    def wake_ring(self, alarm, now, test=False):
+        ts = now.timestamp()
+        self.stop_game()
+        self.boot_seq, self.boot_until, self.takeover, self.wake_note = None, 0, None, None
+        self.last_input = time.time()
+        sound = alarm["sound"]
+        stations = self.st["radio"]["stations"]
+        own = False
+        if sound == "radio" and not (self.radio_mixed and self.radio.available and (stations or self.radio.on)):
+            sound = "tone"
+        if sound == "radio" and not self.radio.on:
+            st = stations[min(self.st["radio"]["current"], len(stations) - 1)]
+            own = self.radio.play(st["url"], st["name"])
+        self.wake = {"time": alarm["time"], "label": alarm["label"], "sound": sound, "ringing": True, "t0": ts,
+                     "until": 0, "heard": ts, "chime": 0, "radio_own": own, "test": test}
+        if not test:
+            print(f"[wake] {alarm['time']} alarm, {sound}", flush=True)
+            self.wake_save()
+
+    def tick_wake(self, now):
+        ts = now.timestamp()
+        if self.wake_note and not 0 <= ts - self.wake_note["t0"] < 3:
+            self.wake_note, self.last_crc = None, None
+        seen, self.wake_seen = max(min(self.wake_seen, ts), ts - WAKE_LATE_S), ts   # the clock may jump (no RTC)
+        alarms = self.st["wake"]["alarms"]
+        due = [(wake.last_due(a, now), i) for i, a in enumerate(alarms) if a["enabled"]]
+        due = [(d, i) for d, i in due if d and seen < d <= ts and d != self.wake_fired]
+        if due:
+            self.wake_fired = max(d for d, _ in due)
+            first = alarms[due[0][1]]
+            if not self.wake_ringing() or self.wake["test"]:
+                self.wake_silence()
+                self.wake_ring(first, now)
+            if any(not alarms[i]["days"] for _, i in due):       # a one-time alarm switches itself off
+                for _, i in due:
+                    if not alarms[i]["days"]:
+                        alarms[i]["enabled"] = False
+                try:
+                    self.settings.update({"wake": {"alarms": alarms}})
+                except Exception as e:
+                    print(f"[wake] one-time alarm not switched off: {e!r}", flush=True)
+        al = self.wake
+        if not al:
+            return
+        if not al["ringing"]:
+            if ts >= al["until"]:
+                self.wake_ring(al, now)
+            return
+        t = ts - al["t0"]
+        if t > (10 if al["test"] else WAKE_RING_S):              # nobody there: back to the usual sleep times
+            self.wake_silence()
+            self.wake, self.last_crc = None, None
+            self.slide_t = time.time()
+            self.wake_save()
+            return
+        vol = self.st["wake"]["volume"] * (0.4 + 0.6 * max(0, min(WAKE_RAMP_S, t)) / WAKE_RAMP_S)
+        if al["sound"] == "radio":
+            self.radio.volume = vol
+            if self.radio.state == "playing":
+                al["heard"] = ts
+            if ts - al["heard"] < WAKE_RADIO_S:
+                return
+        if not 0 <= ts - al["chime"] < WAKE_CHIME_S:
+            al["chime"] = ts
+            if self.sound:                                       # also when muted and in quiet hours
+                self.sound.play("wake", max(1, round(vol / 5) * 5))
+
+    def wake_silence(self):
+        if self.wake and self.wake["radio_own"]:
+            self.radio.stop()
+            self.wake["radio_own"] = False
+        self.radio.volume = self.st["radio"]["volume"]
+        if self.sound:
+            self.sound.hush()
+
+    def wake_snooze(self, now):
+        if self.wake["test"]:
+            return self.wake_stop(now)
+        self.wake_silence()
+        mins = self.st["wake"]["snooze_min"]
+        self.wake.update(ringing=False, until=now.timestamp() + mins * 60)
+        until = datetime.fromtimestamp(self.wake["until"], self.tz)
+        self.wake_note = {"title": "SNOOZE", "line": f"UNTIL {self.clock_text(until)}", "t0": now.timestamp()}
+        self.wake_save()
+
+    def wake_stop(self, now):
+        """Stop the alarm (also a snoozed one); the display then stays awake for the day."""
+        test = self.wake["test"]
+        self.wake_silence()
+        self.wake = None
+        self.slide_t = self.last_input = time.time()
+        if test:
+            self.last_crc = None
+            return
+        self.override_sched = self.schedule_asleep(now)
+        self.override = "wake" if self.override_sched else None
+        self.wake_note = {"title": "ALARM OFF", "line": "GOOD MORNING" if now.hour < 12 else "", "t0": now.timestamp()}
+        self.wake_save()
+
+    def clock_text(self, dt):
+        return dt.strftime("%H:%M") if self.st["display"].get("clock_24h", True) else dt.strftime("%I:%M").lstrip("0")
+
+    def wake_frame(self, now):
+        if not self.wake_ringing():
+            return retro.wake_note(self.wake_note["title"], self.wake_note["line"])
+        label = self.wake["label"].upper()
+        mask = None
+        if not retro.drawable(label):                            # Arabic or accents: drawn with the real fonts
+            if self.wake_mask[0] != label:
+                c = Canvas()
+                radio_text(c, 94, label, 26, FG, 240)
+                self.wake_mask = (label, c.image().convert("L"))
+            mask = self.wake_mask[1]
+        return retro.wake(now.timestamp() - self.wake["t0"], self.clock_text(now), label, mask)
+
+    def wake_status(self):
+        now = datetime.now(self.tz)
+        al, nxt = self.wake, wake.next_due(self.st["wake"]["alarms"], now)
+        out = {"state": "off" if not al else "ringing" if al["ringing"] else "snoozed", "alarms": self.st["wake"]["alarms"],
+               "until": self.clock_text(datetime.fromtimestamp(al["until"], self.tz)) if al and not al["ringing"] else None,
+               "next": None}
+        if nxt:
+            days = (nxt[0].date() - now.date()).days
+            out["next"] = {"day": {0: "today", 1: "tomorrow"}.get(days, nxt[0].strftime("%A")),
+                           "time": self.clock_text(nxt[0]), "minutes": math.ceil((nxt[0].timestamp() - now.timestamp()) / 60)}
+        return out
+
     # -- radio (radio.py; Sound mixes it under the tones)
     def on_radio(self):
         """The radio screen is up, not covered by anything."""
-        return (not self.radar and not self.takeover and not self.boot_seq and not self.boot_until
+        return (not self.wake_shown() and not self.radar and not self.takeover and not self.boot_seq and not self.boot_until
                 and not self.alarm_shown() and not (self.wifi and self.wifi.active) and 0 <= self.idx < len(self.slides)
                 and self.slides[self.idx][0] == "radio")
 
@@ -2036,6 +2224,7 @@ class App:
         stations = self.st["radio"]["stations"]
         if not stations:
             return False
+        self.wake_let_go()
         idx = self.st["radio"]["current"] if idx is None else int(idx) % len(stations)
         st = stations[idx]
         if not self.radio.play(st["url"], st["name"]):
@@ -2055,7 +2244,13 @@ class App:
         self.last_crc = None
         return True
 
+    def wake_let_go(self):
+        """Someone chose what the radio does: the alarm no longer stops it."""
+        if self.wake:
+            self.wake["radio_own"] = False
+
     def radio_stop(self):
+        self.wake_let_go()
         self.radio.stop()
         self.radio_save()
         self.last_crc = None
@@ -2069,6 +2264,7 @@ class App:
         url, name = str((arg or {}).get("url") or "").strip(), str((arg or {}).get("name") or "").strip()[:60]
         if not url.startswith(("http://", "https://")):
             return False
+        self.wake_let_go()
         ok = self.radio.play(url, name or url)
         self.last_crc = None
         return ok
@@ -2079,7 +2275,7 @@ class App:
         path = Path(self.settings.path).with_name("radio.json")
         try:
             tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"on": self.radio.on, "t": self.radio_saved}))
+            tmp.write_text(json.dumps({"on": self.radio.on and not (self.wake and self.wake["radio_own"]), "t": self.radio_saved}))
             os.replace(tmp, path)
         except Exception as e:
             print(f"[radio] state not saved: {e!r}", flush=True)
@@ -2120,8 +2316,8 @@ class App:
             print(f"[{self.game_id}] best score not saved: {e!r}", flush=True)
 
     def on_game(self):
-        """A game screen is up, not covered by the radar, an announcement, the alarm or the start-up."""
-        return (not self.radar and not self.takeover and not self.boot_seq and not self.boot_until
+        """A game screen is up, not covered by the radar, an announcement, an alarm or the start-up."""
+        return (not self.wake_shown() and not self.radar and not self.takeover and not self.boot_seq and not self.boot_until
                 and not self.alarm_shown() and not (self.wifi and self.wifi.active) and 0 <= self.idx < len(self.slides)
                 and self.slides[self.idx][0] in self.games)
 
@@ -2225,6 +2421,26 @@ class App:
                 self.game_taps.add(name[0])
                 self.game_presses.append((name[0], float(at) if at else time.monotonic()))
             return False
+        if ev in ("A_short", "B", "A_long", "B_long", "AB_long") and not self.alarm_shown():
+            if self.wake_ringing():                              # a press snoozes, holding stops
+                self.beep("key", now)
+                (self.wake_snooze if ev in ("A_short", "B") else self.wake_stop)(now)
+                return True
+            if self.wake and ev == "A_long" and not (self.on_game() and self.game.state == "play"):
+                self.beep("key", now)                            # holding A also ends a snoozed alarm
+                self.wake_stop(now)
+                return True
+            if self.wake_note:
+                self.wake_note = None
+                return True
+        if ev in ("wake_stop", "wake_snooze") or ev.startswith("wake_test:"):   # from the page
+            if ev == "wake_stop" and self.wake:
+                self.wake_stop(now)
+            elif ev == "wake_snooze" and self.wake_ringing():
+                self.wake_snooze(now)
+            elif ev.startswith("wake_test:") and not self.wake:
+                self.wake_ring({"time": "", "label": "TEST", "sound": ev[10:]}, now, test=True)
+            return True
         if ev == "B_long" and not (self.on_radio() and not self.asleep):
             ev = "B"                                             # a long B is only special on the radio screen
         if self.alarm_shown() and ev in ("A_short", "B", "A_long", "AB_long"):
@@ -2407,6 +2623,10 @@ class App:
             self.events.put("boot")
         elif name == "alarm_test":
             self.events.put("alarm_test")
+        elif name in ("wake_stop", "wake_snooze"):
+            self.events.put(name)
+        elif name == "wake_test":
+            self.events.put(f"wake_test:{'radio' if arg == 'radio' else 'tone'}")
         elif name == "sleep_preview":
             self.events.put("sleep_preview")
         elif name in ("radio_play", "radio_stop", "radio_next", "radio_try"):   # done on the display thread
@@ -2468,6 +2688,8 @@ class App:
             kind = label = "system"
         if self.boot_seq:
             kind = label = "start-up"
+        if self.wake_ringing():
+            kind = label = "wake"
         if self.alarm_shown():
             kind, label = "alarm", f"alarm · CPU {self.alarm['temp']:.0f} °C"
         return {"slide": "radar" if self.radar else label, "slide_id": "radar" if self.radar else kind,
@@ -2481,7 +2703,7 @@ class App:
                 "weather_ok": self.data.weather is not None,
                 "cpu_temp": None if self.cpu_c is None else round(self.cpu_c, 1),
                 "games": {gid: {"state": g.state, "score": g.score, "best": g.best} for gid, g in self.games.items()},
-                "radio": self.radio.status(), "time": datetime.now(self.tz).strftime("%H:%M:%S")}
+                "radio": self.radio.status(), "wake": self.wake_status(), "time": datetime.now(self.tz).strftime("%H:%M:%S")}
 
     def run(self):
         if not self.offline:
@@ -2498,6 +2720,7 @@ class App:
             self.beep("boot", force=not self.st["sound"]["muted"] and self.st["sound"]["events"].get("boot"))
         self.gauge.backlight(self.st["gauge"]["backlight"])
         self.radio_resume()
+        self.wake_resume(datetime.now(self.tz))
         try:
             while True:
                 now = datetime.now(self.tz)
@@ -2517,7 +2740,9 @@ class App:
                 if time.monotonic() < self.joined_until:             # the clock may jump now, so not boot_until alone
                     self.boot_until = time.time() + 5
                 self.tick_alarm()
-                asleep = self.effective_asleep(now) and not (self.wifi and self.wifi.active) and not self.alarm_shown()
+                self.tick_wake(now)
+                asleep = (self.effective_asleep(now) and not (self.wifi and self.wifi.active) and not self.alarm_shown()
+                          and not self.wake_shown())
                 if asleep != self.asleep:
                     self.asleep = asleep
                     self.gauge.backlight(self.st["gauge"]["backlight"] and not asleep)
@@ -2679,6 +2904,7 @@ def preview(cfg, settings, out):
         else:
             shots.append(save(k, RENDERERS[k](app, now, 0)))
     shots.append(save("radar", slide_radar(app, now)))
+    shots.append(save("wake", retro.wake(32, "07:00", "WAKE UP")))
     cols = 4
     sheet = Image.new("RGB", (cols * (S + 20), ((len(shots) + cols - 1) // cols) * (S + 20)), (28, 28, 30))
     for i, s in enumerate(shots):

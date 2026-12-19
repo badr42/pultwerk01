@@ -155,6 +155,11 @@ DEFAULTS = {
         "current": 0,              # the one B plays
         "volume": 40,              # 1-100, the radio's own level; mute and quiet hours are for event sounds only
     },
+    "wake": {
+        "alarms": [],              # up to 8: {"time", "days" (Monday = 0; none = once), "enabled", "label", "sound"}
+        "volume": 70,              # 1-100, reached over 30 s; mute and quiet hours do not silence a wake-up alarm
+        "snooze_min": 9,
+    },
     "radar": {
         "home": True,              # centre on [location] in config.toml
         "lat": None,               # otherwise here
@@ -292,6 +297,15 @@ class Settings:
                         and str(x.get("url") or "").strip().startswith(("http://", "https://"))][:8]
             d["radio"] = {"stations": stations, "volume": _num(ro.get("volume"), 40, 1, 100, int),
                           "current": _num(ro.get("current"), 0, 0, max(0, len(stations) - 1), int)}
+            wk = d.get("wake") or {}
+            d["wake"] = {"alarms": [{"time": _hm(a.get("time"), "07:00"),
+                                     "days": sorted({x for x in a.get("days") or [] if x in range(7)}),
+                                     "enabled": bool(a.get("enabled")),
+                                     "label": " ".join(str(a.get("label") or "").split())[:20],
+                                     "sound": "radio" if a.get("sound") == "radio" else "tone"}
+                                    for a in wk.get("alarms") or [] if isinstance(a, dict)][:8],
+                         "volume": _num(wk.get("volume"), 70, 1, 100, int),
+                         "snooze_min": _num(wk.get("snooze_min"), 9, 1, 30, int)}
             r = d.get("radar") or {}
             lat, lon = _num(r.get("lat"), None, -90, 90), _num(r.get("lon"), None, -180, 180)
             d["radar"] = {"home": bool(r.get("home", True)) or lat is None or lon is None, "lat": lat, "lon": lon,

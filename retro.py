@@ -55,6 +55,11 @@ def bits(text):
     return np.hstack(cols) if cols else np.zeros((7, 0), bool)
 
 
+def drawable(text):
+    """Does the bitmap font have every letter of it?"""
+    return all(ch in _FONT for ch in text.upper())
+
+
 def pixel_text(text, scale):
     """An "L" mask of the text in the bitmap font, each font pixel scale x scale."""
     b = bits(text).astype(np.uint8) * 255
@@ -160,6 +165,47 @@ def alarm(t, temp, limit, test=False):
     put_text(im, C, 230, "TEST" if test else f"LIMIT {limit}°C", 2, (255, 200, 170), "m")
     put_text(im, C, 258, "ANY KEY: SNOOZE", 2, (255, 200, 170), "m")
     return crt(im)
+
+
+# --------------------------------------------------------------------------- wake-up alarm
+def wake(t, clock, label="", label_mask=None):
+    """The wake-up screen, t seconds in: a pixel sunrise behind the time. label_mask is a 360x360 "L" image with
+    the label, for text the bitmap font does not have."""
+    n, horizon = 120, 92                                             # drawn on 120x120, each cell 3x3 pixels
+    up = ease_out(t / 30)                                            # risen after half a minute
+    yy, xx = np.mgrid[0:n, 0:n]
+    g = np.clip(yy / horizon, 0, 1)[..., None]
+    top = np.array([8, 10, 34]) * (1 - up) + np.array([44, 60, 120]) * up
+    low = np.array([48, 18, 40]) * (1 - up) + np.array([240, 120, 40]) * up
+    img = top * (1 - g) + low * g
+    cy = horizon + 8 - 34 * up
+    r = np.hypot(xx - n / 2 + 0.5, yy - cy)
+    beam = ((np.arctan2(yy - cy, xx - n / 2 + 0.5) / (2 * np.pi) * 16 + t * 0.15) % 1.0) < 0.5
+    img[beam & (r > 25)] += np.array([34, 22, 4]) * up
+    img[r < 21 + math.sin(t * 3)] = (255, 190, 60)
+    img[yy >= horizon] = (16, 12, 26)
+    im = Image.fromarray(np.clip(img, 0, 255).astype(np.uint8), "RGB").resize((S, S), Image.NEAREST)
+
+    def shadowed(y, text, scale, color):
+        put_text(im, C + 3, y + 3, text, scale, (20, 10, 24), "m")
+        put_text(im, C, y, text, scale, color, "m")
+    if label_mask is not None:
+        im.paste((255, 255, 255), (0, 0), label_mask)
+    elif label:
+        shadowed(84, label, 3 if len(label) <= 13 else 2, (255, 255, 255))
+    if int(t * 2) % 4 != 3:
+        shadowed(126, clock, 8, (255, 255, 255))
+    put_text(im, C, 288, "PRESS: SNOOZE", 2, (255, 214, 150), "m")
+    put_text(im, C, 310, "HOLD: STOP", 2, (255, 214, 150), "m")
+    return crt(im, 0.6)
+
+
+def wake_note(title, line):
+    """Two dim lines for a moment after a key, so it is clear what the key did."""
+    im = Image.new("RGB", (S, S), (0, 0, 0))
+    put_text(im, C, 146, title, 4, (200, 120, 40), "m")
+    put_text(im, C, 196, line, 2, (130, 90, 50), "m")
+    return im
 
 
 # --------------------------------------------------------------------------- start-up sequence
